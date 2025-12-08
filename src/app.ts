@@ -3,6 +3,7 @@ import cors from 'cors';
 import morgan from 'morgan';
 import helmet from 'helmet';
 import userRouter from './routers/user-router.js';
+import authRouter from './routers/auth-router.js';
 
 const app = express();
 
@@ -12,6 +13,7 @@ app.use(helmet()); // Segurança
 app.use(express.json()); // Parse JSON bodies
 
 app.use('/users', userRouter);
+app.use('/auth', authRouter);
 
 app.use((req: Request, res: Response, next: NextFunction) => {
     res.send('Hello World!');

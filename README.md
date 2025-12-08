@@ -11,4 +11,6 @@ PORT=
 DB_USER=
 
 DB_PASSWORD=
+
+JWT_SECRET=
 - Utilizar o comando "npm run dev" para rodar a api
