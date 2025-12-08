@@ -1,6 +1,6 @@
 import "reflect-metadata";
 import { DataSource } from "typeorm";
-import { Client } from "./models/client.js"
+import { User } from "./models/user.js"
 import dotenv from 'dotenv';
 
 dotenv.config();
@@ -14,7 +14,7 @@ export const AppDataSource = new DataSource({
     database: "mtg_db",
     synchronize: true,
     logging: false,
-    entities: [Client],
+    entities: [User],
     subscribers: [],
     migrations: [],
 });

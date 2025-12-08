@@ -1,7 +1,7 @@
 import { Entity, PrimaryGeneratedColumn, Column, BeforeInsert, BeforeUpdate } from "typeorm";
 
-@Entity("clients")
-export class Client {
+@Entity("users")
+export class User {
 
     @PrimaryGeneratedColumn()
     id: number;
