@@ -4,16 +4,18 @@ import morgan from 'morgan';
 import helmet from 'helmet';
 import userRouter from './routers/user-router.js';
 import authRouter from './routers/auth-router.js';
+import cardRouter from './routers/card-router.js';
 
 const app = express();
 
-app.use(morgan("tiny")); // Modo de log
-app.use(cors()); // Habilita CORS
-app.use(helmet()); // Segurança
-app.use(express.json()); // Parse JSON bodies
+app.use(morgan("tiny"));
+app.use(cors());
+app.use(helmet());
+app.use(express.json());
 
 app.use('/users', userRouter);
 app.use('/auth', authRouter);
+app.use('/mtg', cardRouter);
 
 app.use((req: Request, res: Response, next: NextFunction) => {
     res.send('Hello World!');
