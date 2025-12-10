@@ -1,5 +1,6 @@
 import axios from 'axios';
 import type { ScryfallCard } from '../interfaces/card-interface.js';
+import { translateCardText } from '../utils/translate-card.js';
 
 const SCRYFALL_API = "https://api.scryfall.com/cards";
 
@@ -41,8 +42,16 @@ async function getCardByName(name: string) {
         try {
             const encodedQueryEN = encodeURIComponent(name);
             const responseEN = await axios.get(`${SCRYFALL_API}/search?q=${encodedQueryEN}`);
-            
-            return formatScryfallCard(responseEN.data.data[0]);
+            const formattedCard = formatScryfallCard(responseEN.data.data[0]);
+
+            if (!formattedCard.description) throw new Error("Erro ao formatar carta.");
+
+            return translateCardText(formattedCard.description).then(translation => {
+                return {
+                    ...formattedCard,
+                    descriptionTranslated: translation.translated
+                };
+            });
 
         } catch (errorEN: any) {
             if (errorEN.response && errorEN.response.status === 404) {
