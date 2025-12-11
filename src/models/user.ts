@@ -1,5 +1,6 @@
-import { Entity, PrimaryGeneratedColumn, Column, BeforeInsert, BeforeUpdate } from "typeorm";
+import { Entity, PrimaryGeneratedColumn, Column, BeforeInsert, BeforeUpdate, OneToMany } from "typeorm";
 import bcrypt from "bcryptjs";
+import { MatchPlayer } from "./match-player.js";
 
 @Entity("users")
 export class User {
@@ -18,6 +19,12 @@ export class User {
 
     @Column({ type: "boolean", default: true }) 
     isActive: boolean;
+
+    @Column({ type: "int", default: 0 }) 
+    Wins: number;
+
+    @OneToMany(() => MatchPlayer, (matchPlayer) => matchPlayer.user)
+    matchesConnection: MatchPlayer[];
 
     @BeforeInsert()
     async hashPassword() {

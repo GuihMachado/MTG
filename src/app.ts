@@ -5,6 +5,7 @@ import helmet from 'helmet';
 import userRouter from './routers/user-router.js';
 import authRouter from './routers/auth-router.js';
 import cardRouter from './routers/card-router.js';
+import matchRouter from './routers/match-router.js';
 
 const app = express();
 
@@ -16,6 +17,7 @@ app.use(express.json());
 app.use('/users', userRouter);
 app.use('/auth', authRouter);
 app.use('/mtg', cardRouter);
+app.use('/match', matchRouter);
 
 app.use((req: Request, res: Response, next: NextFunction) => {
     res.send('Hello World!');
