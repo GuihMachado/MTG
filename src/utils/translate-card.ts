@@ -11,6 +11,8 @@ interface TranslateResponse {
 
 export async function translateCardText(cardText: string): Promise<TranslateResponse> {
     if (!glossary_id) {
+        console.error("Nao existe glossario");
+        
         throw new Error("Glossary ID não configurado! Rode o script de setup primeiro.");
     }
 

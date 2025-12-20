@@ -5,14 +5,21 @@ import { translateCardText } from '../utils/translate-card.js';
 const SCRYFALL_API = "https://api.scryfall.com/cards";
 
 function formatScryfallCard(card: ScryfallCard) {
-
-    let finalImage = "Imagem não disponível";
-    if (card.image_uris?.normal) finalImage = card.image_uris.normal;
-    else if (card.card_faces?.[0]?.image_uris?.normal) finalImage = card.card_faces[0].image_uris.normal;
+    const encodedName = encodeURIComponent(card.name);
+    const finalImage = `https://api.scryfall.com/cards/named?format=image&exact=${encodedName}`;
 
     const finalName = card.printed_name || card.name;
     const finalType = card.printed_type_line || card.type_line;
-    const finalDescription = card.printed_text || card.oracle_text;
+
+    let finalDescription = card.printed_text || card.oracle_text;
+
+    if (!finalDescription && card.card_faces) {
+        finalDescription = card.card_faces
+            .map(face => {
+                return `${face.name}\n${face.oracle_text}`;
+            })
+            .join('\n\n--------------------\n\n');
+    }
 
     return {
         id: card.id,
@@ -21,38 +28,38 @@ function formatScryfallCard(card: ScryfallCard) {
         type: finalType,
         description: finalDescription,
         imageUrl: finalImage,
-        priceUSD: card.prices?.usd,
-        isPortuguese: !!card.printed_name 
+        priceUSD: card.prices?.usd
     };
 }
 
 async function getCardByName(name: string) {
     try {
-        const queryPT = `${name} lang:pt`;
-        const encodedQueryPT = encodeURIComponent(queryPT);
-        const responsePT = await axios.get(`${SCRYFALL_API}/search?q=${encodedQueryPT}`);
+        const responsePT = await axios.get(`${SCRYFALL_API}/search`, {
+            params: {
+                q: `!"${name}" lang:pt`,
+                unique: 'prints'
+            }
+        });
         
         return formatScryfallCard(responsePT.data.data[0]);
 
     } catch (error: any) {
-        if (!error.response || error.response.status !== 404) {
-            throw new Error(`Erro de comunicação: ${error.message}`);
-        }
-
         try {
-            const encodedQueryEN = encodeURIComponent(name);
-            const responseEN = await axios.get(`${SCRYFALL_API}/search?q=${encodedQueryEN}`);
-            const formattedCard = formatScryfallCard(responseEN.data.data[0]);
-
-            if (!formattedCard.description) throw new Error("Erro ao formatar carta.");
-
-            return translateCardText(formattedCard.description).then(translation => {
-                return {
-                    ...formattedCard,
-                    descriptionTranslated: translation.translated
-                };
+            const responseEN = await axios.get(`${SCRYFALL_API}/named`, {
+                params: {
+                    fuzzy: name
+                }
             });
 
+            const formattedCard = formatScryfallCard(responseEN.data);
+
+            if (!formattedCard.description) return formattedCard;
+
+            const translation = await translateCardText(formattedCard.description);
+            return {
+                ...formattedCard,
+                descriptionTranslated: translation.translated
+            };
         } catch (errorEN: any) {
             if (errorEN.response && errorEN.response.status === 404) {
                 throw new Error("Carta não encontrada (nem em Português, nem em Inglês).");

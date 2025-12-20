@@ -23,6 +23,9 @@ export interface ScryfallCard {
         image_uris?: {
             normal: string;
         };
+        oracle_text: string;
+        mana_cost?: string;
+        type_line: string;
     }[]; 
     
     prices?: {
