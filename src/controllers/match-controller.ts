@@ -1,53 +1,100 @@
-import type { Request, Response, NextFunction } from 'express';
-import matchService from '../services/match-service.js';
-import type { CreateMatch, FinishMatch } from '../interfaces/match-interface.js';
+    import type { Request, Response, NextFunction } from 'express';
+    import matchService from '../services/match-service.js';
+    import type { CreateMatch, FinishMatch } from '../interfaces/match-interface.js';
 
-async function startMatch(req: Request, res: Response, next: NextFunction) {
-    try {
-        const data = req.body;
-        const matchId = await matchService.startMatch(data as CreateMatch);
-        res.status(201).json({ matchId });
-    } catch (error: any) {
-        res.status(404).json({ message: error.message });
-    }
-}
-
-async function finishMatch(req: Request, res: Response, next: NextFunction) {
-    try {
-        const data = req.body;
-        await matchService.finishMatch(Number(req.params.id), data as FinishMatch);
-        res.status(200).json({ message: "Partida finalizada com sucesso." });
-    } catch (error: any) {
-        res.status(404).json({ message: error.message });
-    } 
-}
-
-async function getMatches(req: Request, res: Response, next: NextFunction) {
-    try {
-        const matches = await matchService.getAllMatches();
-        res.json(matches);
-    } catch (error: any) {
-        res.status(404).json({ message: error.message });
-    }
-}
-
-async function getMatchById(req: Request, res: Response, next: NextFunction) {
-    try {
-        const matchId = Number(req.params.id);
-        const match = await matchService.getMatch(matchId);
-        if (match) {
-            res.json(match);
-        } else {
-            res.status(404).json({ message: "Match not found" });
+    async function startMatch(req: Request, res: Response, next: NextFunction) {
+        try {
+            const data = req.body;
+            const matchId = await matchService.startMatch(data as CreateMatch);
+            res.status(201).json({ matchId });
+        } catch (error: any) {
+            res.status(404).json({ message: error.message });
         }
-    } catch (error: any) {
-        res.status(404).json({ message: error.message });
     }
-}
 
-export default {
-    startMatch,
-    finishMatch,
-    getMatches,
-    getMatchById
-};
+    async function finishMatch(req: Request, res: Response, next: NextFunction) {
+        try {
+            const data = req.body;
+            await matchService.finishMatch(Number(req.params.id), data as FinishMatch);
+            res.status(200).json({ message: "Partida finalizada com sucesso." });
+        } catch (error: any) {
+            res.status(404).json({ message: error.message });
+        } 
+    }
+
+    async function getMatches(req: Request, res: Response, next: NextFunction) {
+        try {
+            const matches = await matchService.getAllMatches();
+            res.json(matches);
+        } catch (error: any) {
+            res.status(404).json({ message: error.message });
+        }
+    }
+
+    async function getMatchById(req: Request, res: Response, next: NextFunction) {
+        try {
+            const matchId = Number(req.params.id);
+            const match = await matchService.getMatch(matchId);
+            if (match) {
+                res.json(match);
+            } else {
+                res.status(404).json({ message: "Match not found" });
+            }
+        } catch (error: any) {
+            res.status(404).json({ message: error.message });
+        }
+    }
+
+    async function getMatchesByUserId(req: Request, res: Response, next: NextFunction) {
+        try {
+            const userId = Number(req.params.userId);
+
+            if (isNaN(userId)) {
+                res.status(400).json({ message: "ID de usuário inválido." });
+                return;
+            }
+
+            const matches = await matchService.getMatchesByUser(userId);
+            res.json(matches);
+        } catch (error: any) {
+            res.status(404).json({ message: error.message });
+        }
+    }
+
+    async function getRecentDecks(req: Request, res: Response, next: NextFunction) {
+        try {
+            const userId = Number(req.params.userId);
+            const limit = req.query.limit ? Number(req.query.limit) : 5; 
+
+            if (isNaN(userId)) {
+                res.status(400).json({ message: "ID de usuário inválido." });
+                return;
+            }
+
+            const recentDecks = await matchService.getUserRecentDecks(userId, limit);
+            res.json(recentDecks);
+        } catch (error: any) {
+            res.status(404).json({ message: error.message });
+        }
+    }
+
+    async function getRanking(req: Request, res: Response, next: NextFunction) {
+        try {
+            const limit = req.query.top ? Number(req.query.top) : 10;
+            
+            const ranking = await matchService.getTopWinners(limit);
+            res.json(ranking);
+        } catch (error: any) {
+            res.status(500).json({ message: error.message });
+        }
+    }
+
+    export default {
+        startMatch,
+        finishMatch,
+        getMatches,
+        getMatchById,
+        getMatchesByUserId,
+        getRecentDecks,
+        getRanking
+    };

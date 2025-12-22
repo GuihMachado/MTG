@@ -21,6 +21,22 @@ async function getCardByName(req: Request, res: Response, next: NextFunction) {
     }
 }
 
+async function getImageCard(req: Request, res: Response, next: NextFunction) {
+    try {
+        const cardName = req.query.name as string;
+        if (!cardName) {
+            res.status(400).json({ message: "Nome da carta é obrigatório" });
+            return;
+        }
+        const imageUrl = await cardService.getImageCard(cardName);
+        res.json({ imageUrl });
+    }
+    catch (error: any) {
+        next(error);
+    }
+}
+
 export default {
-    getCardByName
+    getCardByName,
+    getImageCard
 };

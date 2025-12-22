@@ -69,6 +69,23 @@ async function getCardByName(name: string) {
     }
 }
 
+async function getImageCard(name: string) {
+    try {
+        const response = await axios.get(`${SCRYFALL_API}/named`, {
+            params: {
+                fuzzy: name
+            }
+        });
+
+        const card: ScryfallCard = response.data;
+        return card.image_uris?.art_crop;
+        
+    } catch (error: any) {
+        throw new Error(`Erro ao buscar imagem da carta: ${error.message}`);
+    }
+}
+
 export default {
-    getCardByName
+    getCardByName,
+    getImageCard
 };

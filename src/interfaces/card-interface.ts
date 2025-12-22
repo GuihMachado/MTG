@@ -15,6 +15,8 @@ export interface ScryfallCard {
         small: string;
         normal: string;
         large: string;
+        art_crop: string;
+        border_crop: string;
     };
     
     card_faces?: {
@@ -32,4 +34,6 @@ export interface ScryfallCard {
         usd: string;
         eur: string;
     }
+
+    keywords?: string[];
 }
