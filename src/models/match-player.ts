@@ -1,4 +1,4 @@
-import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn } from "typeorm";
+import { Entity, PrimaryGeneratedColumn, Column, ManyToOne, JoinColumn, type Relation } from "typeorm";
 import { Match } from "./match.js";
 import { User } from "./user.js";
 
@@ -12,11 +12,11 @@ export class MatchPlayer {
         onDelete: "CASCADE"
     })
     @JoinColumn({ name: "match_id" })
-    match: Match;
+    match: Relation<Match>;
 
     @ManyToOne(() => User, (user) => user.matchesConnection)
     @JoinColumn({ name: "user_id" })
-    user: User;
+    user: Relation<User>;
 
     @Column({ type: "varchar", length: 50 })
     colors: string;

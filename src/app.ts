@@ -2,6 +2,7 @@ import express, { type Request, type Response, type NextFunction } from 'express
 import cors from 'cors';
 import morgan from 'morgan';
 import helmet from 'helmet';
+import rateLimit from 'express-rate-limit';
 import userRouter from './routers/user-router.js';
 import authRouter from './routers/auth-router.js';
 import cardRouter from './routers/card-router.js';
@@ -10,13 +11,34 @@ import { authenticate } from './middlewares/auth-middleware.js';
 
 const app = express();
 
+// Atrás do proxy do host (Render etc.) o IP real vem no X-Forwarded-For;
+// sem isso o rate limit contaria todo mundo como um único cliente.
+app.set('trust proxy', 1);
+
+// Em produção o CORS fica restrito à origem do front (FRONTEND_URL aceita
+// uma lista separada por vírgula); sem a variável, segue aberto para o dev local.
+const allowedOrigins = (process.env.FRONTEND_URL ?? '')
+    .split(',')
+    .map(origin => origin.trim())
+    .filter(Boolean);
+
 app.use(morgan("tiny"));
-app.use(cors());
+app.use(cors(allowedOrigins.length > 0 ? { origin: allowedOrigins } : {}));
 app.use(helmet());
 app.use(express.json());
 
+// Login e cadastro são as únicas rotas abertas — e as únicas que valem
+// força bruta, então só elas ganham limite de tentativas.
+const authLimiter = rateLimit({
+    windowMs: 15 * 60 * 1000,
+    limit: 20,
+    standardHeaders: true,
+    legacyHeaders: false,
+    message: { message: "Muitas tentativas. Aguarde alguns minutos e tente de novo." }
+});
+
 // Só o login e o cadastro ficam abertos; o resto exige token válido.
-app.use('/auth', authRouter);
+app.use('/auth', authLimiter, authRouter);
 
 app.use('/users', authenticate, userRouter);
 app.use('/mtg', authenticate, cardRouter);

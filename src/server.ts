@@ -2,7 +2,6 @@ import "reflect-metadata";
 import dotenv from 'dotenv';
 import { AppDataSource } from "./data-source.js";
 import app from './app.js';
-import mysql from 'mysql2/promise'; 
 
 dotenv.config();
 
@@ -10,18 +9,14 @@ const PORT: number = parseInt(`${process.env.PORT || 3000}`);
 
 async function startServer() {
     try {
-        const connection = await mysql.createConnection({
-            host: process.env.DB_HOST || "localhost",
-            user: process.env.DB_USER || "root",
-            password: process.env.DB_PASSWORD || "root",
-        });
+        // Melhor recusar o boot do que subir aceitando tokens forjáveis.
+        if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
+            throw new Error("JWT_SECRET não definido. Configure a variável de ambiente antes de subir em produção.");
+        }
 
-        await connection.query(`CREATE DATABASE IF NOT EXISTS \`${process.env.DB_NAME || 'mtg_db'}\`;`);
-        
-        await connection.end();
-
-        console.log("✅ Banco de dados verificado/criado com sucesso.");
-
+        // Postgres não tem "CREATE DATABASE IF NOT EXISTS": o banco precisa
+        // existir antes. Localmente é `createdb mtg_db`; nos provedores
+        // gerenciados ele já vem criado junto com a instância.
         await AppDataSource.initialize();
         console.log("📦 TypeORM conectado e tabelas sincronizadas!");
 
@@ -31,6 +26,9 @@ async function startServer() {
 
     } catch (error) {
         console.error("❌ Erro fatal ao iniciar o servidor:", error);
+        // Sair com código de erro deixa o host (Render etc.) reiniciar e
+        // acusar o deploy quebrado, em vez de manter um processo zumbi no ar.
+        process.exit(1);
     }
 }
 

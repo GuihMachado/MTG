@@ -1,15 +1,15 @@
-import { 
-    Entity, 
-    PrimaryGeneratedColumn, 
-    Column, 
-    OneToMany, 
-    ManyToOne, 
+import {
+    Entity,
+    PrimaryGeneratedColumn,
+    Column,
+    OneToMany,
+    ManyToOne,
     JoinColumn,
-    BeforeInsert 
+    BeforeInsert,
+    type Relation
 } from "typeorm";
 import { MatchPlayer } from "./match-player.js";
 import { User } from "./user.js";
-;
 
 @Entity("matches")
 export class Match {
@@ -17,12 +17,14 @@ export class Match {
     @PrimaryGeneratedColumn()
     id: number;
 
+    // Relation<> evita que o metadata dos decorators referencie a outra classe
+    // de forma eager — sem ele o import circular quebra o build ESM compilado.
     @OneToMany(() => MatchPlayer, (matchPlayer) => matchPlayer.match, { cascade: true })
-    playersConnection: MatchPlayer[];
+    playersConnection: Relation<MatchPlayer[]>;
 
     @ManyToOne(() => User, { nullable: true })
     @JoinColumn({ name: "winner_id" })
-    winner: User;
+    winner: Relation<User>;
 
     @Column({ type: "timestamp", default: () => "CURRENT_TIMESTAMP" })
     matchDate: Date;

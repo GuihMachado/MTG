@@ -3,8 +3,7 @@ import repoFunctions from "../repositories/user-repository.js";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import type { Login } from "../interfaces/login-interface.js";
-
-const JWT_SECRET = process.env.JWT_SECRET || "default_secret";
+import { getJwtSecret } from "../config/jwt.js";
 
 async function register(name: string, email: string, pass: string) {
     const existingUser = await userRepository.findOneBy({ email: email });
@@ -25,7 +24,11 @@ async function register(name: string, email: string, pass: string) {
 }
 
 async function login(email: string, pass: string): Promise<Login> {
-    const user = await userRepository.findOneBy({ email: email });
+    // O hash é o único lugar que precisa dele, e a coluna é select: false.
+    const user = await userRepository.findOne({
+        where: { email: email },
+        select: { id: true, name: true, email: true, password: true, isActive: true }
+    });
     if (!user) {
         throw new Error("Email ou senha inválidos.");
     }
@@ -42,7 +45,7 @@ async function login(email: string, pass: string): Promise<Login> {
 
     const token = jwt.sign(
         { id: user.id },
-        JWT_SECRET, 
+        getJwtSecret(),
         { expiresIn: '8h' }
     );
 

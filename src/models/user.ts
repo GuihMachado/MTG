@@ -1,4 +1,4 @@
-import { Entity, PrimaryGeneratedColumn, Column, BeforeInsert, BeforeUpdate, OneToMany } from "typeorm";
+import { Entity, PrimaryGeneratedColumn, Column, BeforeInsert, BeforeUpdate, OneToMany, type Relation } from "typeorm";
 import bcrypt from "bcryptjs";
 import { MatchPlayer } from "./match-player.js";
 
@@ -23,7 +23,7 @@ export class User {
     isActive: boolean;
 
     @OneToMany(() => MatchPlayer, (matchPlayer) => matchPlayer.user)
-    matchesConnection: MatchPlayer[];
+    matchesConnection: Relation<MatchPlayer[]>;
 
     @BeforeInsert()
     async hashPassword() {
