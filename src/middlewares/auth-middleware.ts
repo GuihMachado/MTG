@@ -1,0 +1,64 @@
+import type { Request, Response, NextFunction } from 'express';
+import jwt from 'jsonwebtoken';
+import { getJwtSecret } from '../config/jwt.js';
+
+export interface TokenPayload {
+    id: number;
+}
+
+declare global {
+    namespace Express {
+        interface Request {
+            user?: TokenPayload;
+        }
+    }
+}
+
+function readBearerToken(req: Request): string | null {
+    const header = req.headers.authorization;
+
+    if (!header) {
+        return null;
+    }
+
+    const [scheme, token] = header.split(' ');
+
+    if (!scheme || scheme.toLowerCase() !== 'bearer' || !token) {
+        return null;
+    }
+
+    return token.trim() || null;
+}
+
+/**
+ * Barra a requisição quando o header Authorization não traz um token válido.
+ * Responde sempre 401 para o front saber que precisa mandar o usuário ao login.
+ */
+export function authenticate(req: Request, res: Response, next: NextFunction) {
+    const token = readBearerToken(req);
+
+    if (!token) {
+        res.status(401).json({ message: "Faça login para continuar." });
+        return;
+    }
+
+    try {
+        const payload = jwt.verify(token, getJwtSecret());
+
+        if (typeof payload === 'string' || typeof payload.id !== 'number') {
+            res.status(401).json({ message: "Sessão inválida. Faça login novamente." });
+            return;
+        }
+
+        req.user = { id: payload.id };
+        next();
+    } catch (error) {
+        const expired = error instanceof jwt.TokenExpiredError;
+
+        res.status(401).json({
+            message: expired
+                ? "Sua sessão expirou. Faça login novamente."
+                : "Sessão inválida. Faça login novamente."
+        });
+    }
+}
