@@ -14,14 +14,13 @@ export class User {
     @Column({ type: "varchar", unique: true })
     email: string;
 
-    @Column({ type: "varchar", unique: true })
+    // select: false mantém o hash fora de qualquer consulta que não o peça
+    // explicitamente — inclusive das relações carregadas em outras entidades.
+    @Column({ type: "varchar", unique: true, select: false })
     password: string;
 
-    @Column({ type: "boolean", default: true }) 
+    @Column({ type: "boolean", default: true })
     isActive: boolean;
-
-    @Column({ type: "int", default: 0 }) 
-    Wins: number;
 
     @OneToMany(() => MatchPlayer, (matchPlayer) => matchPlayer.user)
     matchesConnection: MatchPlayer[];

@@ -5,10 +5,10 @@
     async function startMatch(req: Request, res: Response, next: NextFunction) {
         try {
             const data = req.body;
-            const matchId = await matchService.startMatch(data as CreateMatch);
-            res.status(201).json({ matchId });
+            const match = await matchService.startMatch(data as CreateMatch);
+            res.status(201).json({ matchId: match.id });
         } catch (error: any) {
-            res.status(404).json({ message: error.message });
+            res.status(400).json({ message: error.message });
         }
     }
 
@@ -18,8 +18,8 @@
             await matchService.finishMatch(Number(req.params.id), data as FinishMatch);
             res.status(200).json({ message: "Partida finalizada com sucesso." });
         } catch (error: any) {
-            res.status(404).json({ message: error.message });
-        } 
+            res.status(400).json({ message: error.message });
+        }
     }
 
     async function getMatches(req: Request, res: Response, next: NextFunction) {
@@ -78,11 +78,27 @@
         }
     }
 
+    async function getUserStats(req: Request, res: Response, next: NextFunction) {
+        try {
+            const userId = Number(req.params.userId);
+
+            if (isNaN(userId)) {
+                res.status(400).json({ message: "ID de usuário inválido." });
+                return;
+            }
+
+            const stats = await matchService.getUserStats(userId);
+            res.json(stats);
+        } catch (error: any) {
+            res.status(500).json({ message: error.message });
+        }
+    }
+
     async function getRanking(req: Request, res: Response, next: NextFunction) {
         try {
             const limit = req.query.top ? Number(req.query.top) : 10;
-            
-            const ranking = await matchService.getTopWinners(limit);
+
+            const ranking = await matchService.getRanking(limit);
             res.json(ranking);
         } catch (error: any) {
             res.status(500).json({ message: error.message });
@@ -96,5 +112,6 @@
         getMatchById,
         getMatchesByUserId,
         getRecentDecks,
+        getUserStats,
         getRanking
     };
