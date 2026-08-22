@@ -37,8 +37,8 @@ export class Match {
         if (!this.playersConnection || this.playersConnection.length < 2) {
             throw new Error("Uma partida deve ter pelo menos dois jogadores.");
         }
-        if (this.playersConnection.length > 5) {
-            throw new Error("Máximo de 5 jogadores permitido.");
+        if (this.playersConnection.length > 6) {
+            throw new Error("Máximo de 6 jogadores permitido.");
         }
     }
 }
