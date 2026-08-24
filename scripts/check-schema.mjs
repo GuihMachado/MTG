@@ -36,36 +36,75 @@ const client = new pg.Client(
           },
 );
 
-const TABLES = ['collection_entries', 'decks', 'deck_cards'];
+/**
+ * Tudo o que a versão atual precisa e o `synchronize` NÃO cria em produção
+ * (ele fica desligado lá). Vem de três releases: regras da casa + 4Fun, perfil,
+ * e a coleção.
+ */
+const TABLES = [
+    { name: 'house_rules', file: '2026-08-24-schema-pendente.sql' },
+    { name: 'collection_entries', file: '2026-08-24-colecao.sql' },
+    { name: 'decks', file: '2026-08-24-colecao.sql' },
+    { name: 'deck_cards', file: '2026-08-24-colecao.sql' },
+];
+
+const COLUMNS = [
+    { table: 'matches', column: 'isFun', file: '2026-08-24-schema-pendente.sql' },
+    { table: 'users', column: 'avatar', file: '2026-08-24-schema-pendente.sql' },
+];
 
 await client.connect();
 
+/** Arquivos que ainda precisam rodar — a saída diz o que fazer, não só o que falta. */
+const missing = new Set();
+
 const { rows: tables } = await client.query(
     `SELECT table_name FROM information_schema.tables WHERE table_name = ANY($1)`,
-    [TABLES],
+    [TABLES.map(table => table.name)],
 );
-const found = new Set(tables.map(row => row.table_name));
+const foundTables = new Set(tables.map(row => row.table_name));
 
 for (const table of TABLES) {
-    console.log(`${found.has(table) ? '✔' : '✖'} tabela ${table}`);
+    const ok = foundTables.has(table.name);
+    if (!ok) missing.add(table.file);
+    console.log(`${ok ? '✔' : '✖'} tabela ${table.name}`);
+}
+
+const { rows: columns } = await client.query(
+    `SELECT table_name, column_name FROM information_schema.columns
+      WHERE (table_name, column_name) IN (('matches','isFun'), ('users','avatar'))`,
+);
+const foundColumns = new Set(columns.map(row => `${row.table_name}.${row.column_name}`));
+
+for (const item of COLUMNS) {
+    const ok = foundColumns.has(`${item.table}.${item.column}`);
+    if (!ok) missing.add(item.file);
+    console.log(`${ok ? '✔' : '✖'} coluna ${item.table}.${item.column}`);
 }
 
 const { rows: ext } = await client.query(
     `SELECT extname FROM pg_extension WHERE extname = 'uuid-ossp'`,
 );
+if (!ext.length) missing.add('2026-08-24-colecao.sql');
 console.log(`${ext.length ? '✔' : '✖'} extensão uuid-ossp`);
 
-// A largura de match_players.commander é a pendência antiga: nome de dupla face
-// tem até 120 caracteres, e o synchronize não alarga varchar sozinho.
+// A largura de match_players.commander é a pendência mais antiga: nome de dupla
+// face tem até 120 caracteres, e o synchronize não alarga varchar sozinho.
 const { rows: commander } = await client.query(
     `SELECT character_maximum_length AS len FROM information_schema.columns
       WHERE table_name = 'match_players' AND column_name = 'commander'`,
 );
 const length = commander[0]?.len;
+if (length !== 120) missing.add('2026-08-24-colecao.sql');
 console.log(`${length === 120 ? '✔' : '✖'} match_players.commander varchar(${length ?? '?'})`);
 
 await client.end();
 
-const ok = TABLES.every(table => found.has(table)) && ext.length > 0 && length === 120;
-console.log(ok ? '\nSchema pronto para o deploy.' : '\nFalta rodar db/2026-08-24-colecao.sql.');
-process.exitCode = ok ? 0 : 1;
+if (missing.size === 0) {
+    console.log('\nSchema pronto para o deploy.');
+    process.exitCode = 0;
+} else {
+    console.log('\nFalta rodar:');
+    for (const file of missing) console.log(`  npm run db:sql -- db/${file}`);
+    process.exitCode = 1;
+}
