@@ -79,7 +79,10 @@ export class MatchService {
     async getRanking(limit: number = 10) {
         const rows = await AppDataSource.getRepository(User).createQueryBuilder("user")
             .leftJoin("user.matchesConnection", "mp")
-            .leftJoin("mp.match", "match", "match.winner_id IS NOT NULL")
+            // O filtro fica no ON, não no WHERE: no WHERE, jogador sem nenhuma
+            // partida sairia do ranking em vez de aparecer com zero. Vale para
+            // wins e totalMatches ao mesmo tempo, senão o winRate distorce.
+            .leftJoin("mp.match", "match", "match.winner_id IS NOT NULL AND match.\"isFun\" = false")
             .select("user.id", "userId")
             .addSelect("user.name", "userName")
             .addSelect("COUNT(DISTINCT match.id) FILTER (WHERE match.winner_id = user.id)", "wins")
@@ -127,6 +130,10 @@ export class MatchService {
 
     async startMatch(input: CreateMatch) {
         const match = new Match();
+
+        // Comparação estrita: o controller não valida o body, e a string "false"
+        // seria verdadeira num teste de truthiness.
+        match.isFun = input.isFun === true;
 
         match.playersConnection = input.players.map(p => {
             const mp = new MatchPlayer();

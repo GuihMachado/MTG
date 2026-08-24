@@ -7,6 +7,7 @@ import userRouter from './routers/user-router.js';
 import authRouter from './routers/auth-router.js';
 import cardRouter from './routers/card-router.js';
 import matchRouter from './routers/match-router.js';
+import houseRulesRouter from './routers/house-rules-router.js';
 import { authenticate } from './middlewares/auth-middleware.js';
 
 const app = express();
@@ -43,6 +44,7 @@ app.use('/auth', authLimiter, authRouter);
 app.use('/users', authenticate, userRouter);
 app.use('/mtg', authenticate, cardRouter);
 app.use('/match', authenticate, matchRouter);
+app.use('/house-rules', authenticate, houseRulesRouter);
 
 app.use((req: Request, res: Response, next: NextFunction) => {
     res.status(404).json({ message: "Rota não encontrada." });

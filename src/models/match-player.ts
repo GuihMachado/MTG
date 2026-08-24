@@ -21,6 +21,8 @@ export class MatchPlayer {
     @Column({ type: "varchar", length: 50 })
     colors: string;
 
-    @Column({ type: "varchar", length: 50 })
+    // 120: nomes de dupla face vêm da Scryfall como "Frente // Verso" e
+    // estouram 50 caracteres.
+    @Column({ type: "varchar", length: 120 })
     commander: string;
 }

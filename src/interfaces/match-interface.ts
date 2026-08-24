@@ -4,6 +4,8 @@ export interface CreateMatch {
         colors: string;
         commander: string;
     }[];
+    /** Partida casual: conta no histórico, não no ranking. */
+    isFun?: boolean;
 }
 
 export interface FinishMatch {

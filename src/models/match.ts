@@ -32,6 +32,12 @@ export class Match {
     @Column({ type: "int", default: 0 })
     matchTime: number;
 
+    // Partida "4Fun": entra no histórico dos jogadores, mas fica fora do
+    // ranking. Default obrigatório para o synchronize poder criar a coluna
+    // em tabela que já tem dados.
+    @Column({ type: "boolean", default: false })
+    isFun: boolean;
+
     @BeforeInsert()
     validarJogadores() {
         if (!this.playersConnection || this.playersConnection.length < 2) {
