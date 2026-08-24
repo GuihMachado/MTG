@@ -5,6 +5,9 @@ import dotenv from 'dotenv';
 import { Match } from "./models/match.js";
 import { MatchPlayer } from "./models/match-player.js";
 import { HouseRules } from "./models/house-rules.js";
+import { CollectionEntry } from "./models/collection-entry.js";
+import { Deck } from "./models/deck.js";
+import { DeckCard } from "./models/deck-card.js";
 
 dotenv.config();
 
@@ -42,7 +45,10 @@ export const AppDataSource = new DataSource({
         User,
         Match,
         MatchPlayer,
-        HouseRules
+        HouseRules,
+        CollectionEntry,
+        Deck,
+        DeckCard
     ],
     subscribers: [],
     migrations: [],

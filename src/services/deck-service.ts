@@ -1,0 +1,231 @@
+import { AppDataSource } from '../data-source.js';
+import { Deck } from '../models/deck.js';
+import { DeckCard } from '../models/deck-card.js';
+import { User } from '../models/user.js';
+import scryfall from './scryfall-service.js';
+import { artOf, colorIdentityOf, ownedByOracle, priceOf } from './collection-service.js';
+import type { ScryfallCard } from '../interfaces/card-interface.js';
+import type { DeckCardDto, DeckDto, ImportItem } from '../interfaces/collection-interface.js';
+
+const deckRepository = () => AppDataSource.getRepository(Deck);
+
+/** Sideboard não conta no "cabe no que eu tenho": o deck é o que vai à mesa. */
+const COUNTED_SECTIONS = new Set(['main', 'commander']);
+
+/**
+ * Casa o deck com a coleção por `oracleId`, nunca por impressão: uma Sol Ring
+ * de qualquer edição, idioma ou acabamento serve para qualquer deck.
+ *
+ * As cópias são distribuídas uma vez por carta do deck — se o deck pede 1 e a
+ * coleção tem 4, sobram 3 para nada, porque é a mesma linha de deck.
+ */
+function match(deck: Deck, owned: Map<string, number>, withCards: boolean): DeckDto {
+    let totalCards = 0;
+    let ownedCards = 0;
+    let missingCards = 0;
+    let missingValueUsd = 0;
+
+    const cards: DeckCardDto[] = (deck.cards ?? []).map(card => {
+        const inCollection = owned.get(card.oracleId) ?? 0;
+        const ownedQuantity = Math.min(card.quantity, inCollection);
+        const missing = card.quantity - ownedQuantity;
+
+        if (COUNTED_SECTIONS.has(card.section)) {
+            totalCards += card.quantity;
+            ownedCards += ownedQuantity;
+            missingCards += missing;
+            if (card.priceUsd !== null) missingValueUsd += card.priceUsd * missing;
+        }
+
+        return {
+            id: card.id,
+            oracleId: card.oracleId,
+            name: card.name,
+            quantity: card.quantity,
+            ownedQuantity,
+            owned: missing === 0,
+            priceUsd: card.priceUsd,
+            artCropUrl: card.artCropUrl,
+            section: card.section,
+        };
+    });
+
+    return {
+        id: deck.id,
+        name: deck.name,
+        commanderName: deck.commanderName,
+        commanderArtUrl: deck.commanderArtUrl,
+        colors: deck.colors ? deck.colors.split('') : [],
+        totalCards,
+        ownedCards,
+        missingCards,
+        missingValueUsd: Math.round(missingValueUsd * 100) / 100,
+        updatedAt: deck.updatedAt?.toISOString?.() ?? new Date().toISOString(),
+        ...(withCards ? { cards } : {}),
+    };
+}
+
+async function listDecks(userId: number): Promise<DeckDto[]> {
+    const [decks, owned] = await Promise.all([
+        deckRepository().find({
+            where: { user: { id: userId } },
+            relations: { cards: true },
+            order: { updatedAt: 'DESC' },
+        }),
+        ownedByOracle(userId),
+    ]);
+
+    return decks.map(deck => match(deck, owned, false));
+}
+
+async function getDeck(userId: number, deckId: string): Promise<DeckDto> {
+    const [deck, owned] = await Promise.all([
+        deckRepository().findOne({
+            where: { id: deckId, user: { id: userId } },
+            relations: { cards: true },
+        }),
+        ownedByOracle(userId),
+    ]);
+
+    if (!deck) throw new Error("Deck não encontrado.");
+
+    const dto = match(deck, owned, true);
+    // Falta comprar primeiro, e o mais caro no topo: é a ordem em que a lista
+    // vira decisão de compra.
+    dto.cards?.sort((a, b) => {
+        if (a.owned !== b.owned) return a.owned ? 1 : -1;
+        return (b.priceUsd ?? 0) - (a.priceUsd ?? 0);
+    });
+
+    return dto;
+}
+
+/** Deck do commander escolhido: o nome do deck é o nome do commander. */
+async function createDeck(
+    userId: number,
+    payload: { name?: string | undefined; commanderScryfallId?: string | undefined },
+): Promise<DeckDto> {
+    const commander = payload.commanderScryfallId
+        ? await scryfall.cardById(payload.commanderScryfallId).catch(() => null)
+        : null;
+
+    const name = (payload.name ?? commander?.name ?? '').trim();
+    if (!name) throw new Error("O deck precisa de um nome.");
+
+    const deck = deckRepository().create({
+        user: { id: userId } as User,
+        name: name.slice(0, 160),
+        commanderName: commander?.name ?? null,
+        commanderArtUrl: commander ? artOf(commander) : null,
+        colors: commander ? colorIdentityOf(commander) : '',
+        cards: [],
+    });
+
+    const saved = await deckRepository().save(deck);
+    return match({ ...saved, cards: [] } as Deck, new Map(), true);
+}
+
+/**
+ * Importação com destino "novo deck": as cartas vêm da resolução em lote, e o
+ * commander (quando a lista traz a seção) dá arte e identidade de cor ao deck.
+ */
+async function createDeckFromImport(
+    userId: number,
+    payload: { deckName?: string | undefined; commanderScryfallId?: string | undefined; items: ImportItem[] },
+): Promise<DeckDto> {
+    const ids = [...new Set(payload.items.map(item => item.scryfallId).filter(Boolean))];
+    const { data } = await scryfall.cardCollection(ids.map(id => ({ id })));
+    const byId = new Map(data.map(card => [card.id, card]));
+
+    const commanderId =
+        payload.commanderScryfallId ??
+        payload.items.find(item => item.section === 'commander')?.scryfallId;
+    const commander = commanderId ? byId.get(commanderId) ?? null : null;
+
+    const name = (payload.deckName ?? commander?.name ?? 'Deck importado').trim();
+
+    const cards: DeckCard[] = [];
+    for (const item of payload.items) {
+        const card = byId.get(item.scryfallId);
+        if (!card) continue;
+
+        const existing = cards.find(
+            entry => entry.oracleId === (card.oracle_id ?? '') && entry.section === (item.section ?? 'main'),
+        );
+
+        if (existing) {
+            // Lista com a mesma carta em duas linhas soma; o deck tem uma linha
+            // por carta, senão o total de 100 vira 101.
+            existing.quantity += Math.max(1, Math.trunc(item.quantity) || 1);
+            continue;
+        }
+
+        cards.push(
+            AppDataSource.getRepository(DeckCard).create({
+                oracleId: card.oracle_id ?? '',
+                scryfallId: card.id,
+                name: card.name,
+                quantity: Math.max(1, Math.trunc(item.quantity) || 1),
+                priceUsd: priceOf(card, item.foil === true),
+                artCropUrl: artOf(card),
+                section: item.section ?? 'main',
+            }),
+        );
+    }
+
+    const deck = deckRepository().create({
+        user: { id: userId } as User,
+        name: name.slice(0, 160),
+        commanderName: commander?.name ?? null,
+        commanderArtUrl: commander ? artOf(commander) : null,
+        colors: commander ? colorIdentityOf(commander) : identityOf(cards, byId),
+        cards,
+    });
+
+    const saved = await deckRepository().save(deck);
+    return getDeck(userId, saved.id);
+}
+
+/**
+ * Sem commander declarado, a identidade do deck é a união das cores das cartas
+ * — é o que dá cor à placa na lista.
+ */
+function identityOf(cards: DeckCard[], byId: Map<string, ScryfallCard>): string {
+    const colors = new Set<string>();
+
+    for (const card of cards) {
+        const scryfallCard = card.scryfallId ? byId.get(card.scryfallId) : undefined;
+        for (const color of scryfallCard?.color_identity ?? []) colors.add(color);
+    }
+
+    return ['W', 'U', 'B', 'R', 'G'].filter(color => colors.has(color)).join('');
+}
+
+async function renameDeck(userId: number, deckId: string, name: string): Promise<DeckDto> {
+    const deck = await deckRepository().findOne({ where: { id: deckId, user: { id: userId } } });
+    if (!deck) throw new Error("Deck não encontrado.");
+
+    const trimmed = (name ?? '').trim();
+    if (!trimmed) throw new Error("O deck precisa de um nome.");
+
+    deck.name = trimmed.slice(0, 160);
+    await deckRepository().save(deck);
+
+    return getDeck(userId, deckId);
+}
+
+async function removeDeck(userId: number, deckId: string): Promise<void> {
+    const deck = await deckRepository().findOne({ where: { id: deckId, user: { id: userId } } });
+    if (!deck) throw new Error("Deck não encontrado.");
+
+    await deckRepository().remove(deck);
+}
+
+export default {
+    listDecks,
+    getDeck,
+    createDeck,
+    createDeckFromImport,
+    renameDeck,
+    removeDeck,
+};

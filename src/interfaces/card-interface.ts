@@ -23,6 +23,9 @@ export interface ScryfallImageUris {
 
 export interface ScryfallCard {
     id: string;
+    /** Identifica a carta independente da impressão — é a chave do casamento
+     *  deck × coleção: uma Sol Ring de qualquer edição serve para qualquer deck. */
+    oracle_id?: string;
     name: string;
     printed_name?: string; // nome da impressão traduzida
 
@@ -39,7 +42,11 @@ export interface ScryfallCard {
     toughness?: string;
 
     set?: string;
+    set_name?: string;
     collector_number?: string;
+    released_at?: string;
+    /** ['nonfoil','foil','etched'] — diz se a impressão existe em foil. */
+    finishes?: string[];
     rarity?: string;
     artist?: string;
     colors?: string[];
@@ -48,9 +55,15 @@ export interface ScryfallCard {
     image_uris?: ScryfallImageUris;
     card_faces?: ScryfallCardFace[];
 
+    /** A Scryfall não publica preço em BRL: só usd/eur/tix, e qualquer um
+     *  deles pode vir null. */
     prices?: {
-        usd: string;
-        eur: string;
+        usd?: string | null;
+        usd_foil?: string | null;
+        usd_etched?: string | null;
+        eur?: string | null;
+        eur_foil?: string | null;
+        tix?: string | null;
     }
 
     keywords?: string[];
