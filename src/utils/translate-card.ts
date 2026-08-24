@@ -1,10 +1,5 @@
 import * as deepl from 'deepl-node';
 
-interface TranslateResponse {
-    original: string;
-    translated: string;
-}
-
 // O Translator exige uma chave não-vazia já no construtor, então a criação
 // fica adiada para o primeiro uso: sem DEEPL_API_KEY o servidor sobe normal
 // e só a tradução fica indisponível. (Ler a env aqui em cima também quebraria:
@@ -22,35 +17,38 @@ function getTranslator(): deepl.Translator {
     return translator;
 }
 
-export async function translateCardText(cardText: string): Promise<TranslateResponse> {
-    const glossary_id = process.env.DEEPL_GLOSSARY_ID || "";
+/**
+ * Traduz várias linhas em uma só chamada. O DeepL aceita um array de textos e
+ * devolve na mesma ordem, então a tela de carta paga uma requisição por carta
+ * — e cada linha de regra chega traduzida separada, sem o refluxo que aconteceria
+ * se o bloco inteiro fosse num único texto.
+ */
+export async function translateLines(lines: string[]): Promise<string[]> {
+    if (lines.length === 0) return [];
 
-    if (!glossary_id) {
-        console.error("Nao existe glossario");
-
-        throw new Error("Glossary ID não configurado! Rode o script de setup primeiro.");
-    }
+    const glossary = requireGlossary();
 
     try {
-        const result = await getTranslator().translateText(
-            cardText,
-            'en',
-            'pt-BR',
-            {
-                glossary: glossary_id,
-                tagHandling: 'html'
-            }
-        );
+        const result = await getTranslator().translateText(lines, 'en', 'pt-BR', {
+            glossary,
+            tagHandling: 'html'
+        });
 
-        const translatedText = result instanceof Array ? result[0].text : result.text;
-
-        return {
-            original: cardText,
-            translated: translatedText
-        };
-
+        const list = result instanceof Array ? result : [result];
+        return list.map(item => item.text);
     } catch (error) {
         console.error("Falha na tradução DeepL:", error);
         throw error;
     }
+}
+
+/** O glossário carrega os termos de Magic; sem ele a tradução sai errada. */
+function requireGlossary(): string {
+    const glossaryId = process.env.DEEPL_GLOSSARY_ID || "";
+
+    if (!glossaryId) {
+        throw new Error("Glossary ID não configurado! Rode o script de setup primeiro.");
+    }
+
+    return glossaryId;
 }

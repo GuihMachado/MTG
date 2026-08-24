@@ -1,39 +1,100 @@
+export interface ScryfallCardFace {
+    name: string;
+    printed_name?: string;
+    mana_cost?: string;
+    type_line?: string;
+    printed_type_line?: string;
+    oracle_text?: string;
+    printed_text?: string;
+    power?: string;
+    toughness?: string;
+    colors?: string[];
+    artist?: string;
+    image_uris?: ScryfallImageUris;
+}
+
+export interface ScryfallImageUris {
+    small?: string;
+    normal?: string;
+    large?: string;
+    art_crop?: string;
+    border_crop?: string;
+}
+
 export interface ScryfallCard {
     id: string;
     name: string;
-    printed_name?: string; // <--- O CAMPO MÁGICO
-    
+    printed_name?: string; // nome da impressão traduzida
+
+    lang?: string;
     mana_cost?: string;
-    
-    type_line: string;
-    printed_type_line?: string; // Tipo traduzido
+
+    type_line?: string;
+    printed_type_line?: string; // tipo traduzido
 
     oracle_text?: string;
-    printed_text?: string; // Texto traduzido
+    printed_text?: string; // texto traduzido
 
-    image_uris?: {
-        small: string;
-        normal: string;
-        large: string;
-        art_crop: string;
-        border_crop: string;
-    };
-    
-    card_faces?: {
-        name: string;
-        printed_name?: string; // Face traduzida
-        image_uris?: {
-            normal: string;
-        };
-        oracle_text: string;
-        mana_cost?: string;
-        type_line: string;
-    }[]; 
-    
+    power?: string;
+    toughness?: string;
+
+    set?: string;
+    collector_number?: string;
+    rarity?: string;
+    artist?: string;
+    colors?: string[];
+    color_identity?: string[];
+
+    image_uris?: ScryfallImageUris;
+    card_faces?: ScryfallCardFace[];
+
     prices?: {
         usd: string;
         eur: string;
     }
 
     keywords?: string[];
+}
+
+/**
+ * Uma face da carta, já em um idioma. O texto de oráculo vem quebrado em
+ * linhas de regra porque é assim que a carta é lida — um parágrafo corrido
+ * perde a separação entre habilidades.
+ */
+export interface CardFaceDto {
+    name: string;
+    typeLine: string;
+    /** null na face transformada, que não tem custo próprio. */
+    manaCost: string | null;
+    oracleLines: string[];
+    power: string | null;
+    toughness: string | null;
+    /** Identidade de cor da face, para a camada de luz da tela. */
+    colors: string[];
+    /** Arte e carta impressa da face; ausentes caem no nível da carta. */
+    artCropUrl: string | null;
+    imageUrl: string | null;
+}
+
+export interface CardDto {
+    /** Nome no idioma de `faces` (impressão PT-BR quando existe). */
+    name: string;
+    englishName: string;
+    imageUrl: string;
+    artCropUrl: string;
+    setCode: string;
+    collectorNumber: string;
+    rarity: string;
+    artist: string;
+    /**
+     * Faces no idioma preferido (português impresso ou traduzido). Quando não
+     * há impressão PT-BR nem tradução disponível, é igual a `facesEn` — e
+     * `language` diz 'en', para a tela não prometer português que não tem.
+     */
+    faces: CardFaceDto[];
+    /** Faces no original em inglês; a aba de idioma alterna entre as duas. */
+    facesEn: CardFaceDto[];
+    /** true = tradução automática, não impressão em português. */
+    translated: boolean;
+    language: 'pt' | 'en';
 }

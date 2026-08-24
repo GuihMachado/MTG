@@ -1,5 +1,10 @@
 import type { Request, Response, NextFunction } from 'express';
 import userRepository from '../repositories/user-repository.js';
+import type { ProfileUpdate } from '../interfaces/profile-interface.js';
+
+/** Data URL de imagem, com teto de tamanho: ~1 MB de base64. */
+const AVATAR_PATTERN = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const AVATAR_MAX_CHARS = 1_400_000;
 
 async function getUsers(req: Request, res: Response, next: NextFunction) {
     const users = await userRepository.getAllUsers();
@@ -26,13 +31,59 @@ async function createUser(req: Request, res: Response, next: NextFunction) {
     }
 }
 
+/**
+ * Perfil do próprio usuário. O id da rota tem de bater com o do token: sem
+ * isso qualquer sessão válida editaria o perfil de qualquer jogador da mesa.
+ */
 async function updateUser(req: Request, res: Response, next: NextFunction) {
-    const id = Number(req.params.id);
-    const updatedUser = await userRepository.updateUser(id, req.body);
-    if (updatedUser) {
-        res.json(updatedUser);
-    } else {
-        res.status(404).json({ message: "User not found or could not be updated" });
+    try {
+        const id = Number(req.params.id);
+
+        if (!Number.isInteger(id)) {
+            res.status(400).json({ message: "Usuário inválido." });
+            return;
+        }
+
+        if (req.user?.id !== id) {
+            res.status(403).json({ message: "Você só pode editar o seu próprio perfil." });
+            return;
+        }
+
+        const body = req.body ?? {};
+        const update: ProfileUpdate = {};
+
+        if (typeof body.name === 'string') {
+            update.name = body.name;
+        }
+
+        if (typeof body.email === 'string') {
+            update.email = body.email;
+        }
+
+        if (body.avatar === null || body.avatar === '') {
+            update.avatar = null;
+        } else if (typeof body.avatar === 'string') {
+            if (body.avatar.length > AVATAR_MAX_CHARS || !AVATAR_PATTERN.test(body.avatar)) {
+                res.status(400).json({ message: "Imagem inválida. Use PNG, JPEG ou WebP." });
+                return;
+            }
+            update.avatar = body.avatar;
+        }
+
+        if (Object.keys(update).length === 0) {
+            res.status(400).json({ message: "Nada para atualizar." });
+            return;
+        }
+
+        const updatedUser = await userRepository.updateProfile(id, update);
+
+        if (updatedUser) {
+            res.json(updatedUser);
+        } else {
+            res.status(404).json({ message: "Usuário não encontrado." });
+        }
+    } catch (error) {
+        next(error);
     }
 }
 

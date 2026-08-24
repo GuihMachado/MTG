@@ -19,6 +19,12 @@ export class User {
     @Column({ type: "varchar", unique: true, select: false })
     password: string;
 
+    // Ícone de perfil como data URL. Fica na própria linha do usuário (text,
+    // nullable) porque o app não tem storage de arquivo: o front reduz a imagem
+    // para 256px antes de enviar, o que dá algumas dezenas de KB.
+    @Column({ type: "text", nullable: true })
+    avatar: string | null;
+
     @Column({ type: "boolean", default: true })
     isActive: boolean;
 

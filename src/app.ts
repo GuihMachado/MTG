@@ -26,7 +26,9 @@ const allowedOrigins = (process.env.FRONTEND_URL ?? '')
 app.use(morgan("tiny"));
 app.use(cors(allowedOrigins.length > 0 ? { origin: allowedOrigins } : {}));
 app.use(helmet());
-app.use(express.json());
+// O padrão do express.json é 100kb — o ícone de perfil vai como data URL no
+// corpo do PUT /users/:id (o controller ainda impõe o teto real de ~1 MB).
+app.use(express.json({ limit: '2mb' }));
 
 // Login e cadastro são as únicas rotas abertas — e as únicas que valem
 // força bruta, então só elas ganham limite de tentativas.
