@@ -7,7 +7,9 @@
   "scripts": {
     "dev": "tsx watch src/server.ts",
     "compile": "npx tsc",
-    "start": "node ./dist/server.js"
+    "start": "node ./dist/server.js",
+    "db:sql": "node scripts/run-sql.mjs",
+    "db:check": "node scripts/check-schema.mjs"
   },
   "keywords": [],
   "author": "",
