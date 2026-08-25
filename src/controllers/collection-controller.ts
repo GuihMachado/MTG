@@ -18,6 +18,31 @@ async function getCollection(req: Request, res: Response, next: NextFunction) {
     }
 }
 
+/** As coleções (famílias de edição) que existem na estante do usuário. */
+async function getSets(req: Request, res: Response, next: NextFunction) {
+    try {
+        res.json(await collectionService.listSets(currentUser(req)));
+    } catch (error) {
+        next(error);
+    }
+}
+
+/** Uma coleção aberta como fichário — aceita o código da família ou de um filho. */
+async function getSetBinder(req: Request, res: Response, next: NextFunction) {
+    try {
+        const code = String(req.params.code ?? '').trim();
+
+        if (!code) {
+            res.status(400).json({ message: "Diga qual coleção abrir." });
+            return;
+        }
+
+        res.json(await collectionService.getSetBinder(currentUser(req), code));
+    } catch (error) {
+        next(error);
+    }
+}
+
 async function addEntry(req: Request, res: Response, next: NextFunction) {
     try {
         const entry = await collectionService.addEntry(currentUser(req), req.body ?? {});
@@ -123,6 +148,8 @@ async function refreshPrices(req: Request, res: Response, next: NextFunction) {
 
 export default {
     getCollection,
+    getSets,
+    getSetBinder,
     addEntry,
     updateEntry,
     removeEntry,

@@ -21,6 +21,12 @@ export interface CollectionEntryDto {
     artCropUrl: string | null;
     setCode: string;
     setName: string;
+    /** Raiz da família de edições: hoc (The Hobbit Eternal) devolve hob. */
+    setFamilyCode: string;
+    /** Nome da família — é o que o usuário chama de coleção. */
+    setFamilyName: string;
+    /** Símbolo da edição, publicado pela Scryfall em SVG. */
+    setIconUrl: string | null;
     collectorNumber: string;
     language: string;
     foil: boolean;
@@ -147,4 +153,50 @@ export interface ResolutionDto extends ResolveLine {
     match: ResolvedPrint | null;
     /** Outras opções quando o palpite é ambíguo. */
     alternatives: ResolvedPrint[];
+}
+
+/**
+ * Uma coleção como o usuário a enxerga: a família inteira de edições. "The
+ * Hobbit" é `hob` + `hoc`; "Marvel Super Heroes" é `msh` + `msc`.
+ *
+ * `ownedUnique` conta cartas distintas (por oracleId), e não impressões: ter a
+ * mesma carta em duas edições não aproxima ninguém de fechar a coleção. É esse
+ * número que a barra compara com `totalUnique`.
+ */
+export interface CollectionSetDto {
+    /** Código da família (o da edição-mãe). */
+    code: string;
+    name: string;
+    iconUrl: string | null;
+    releasedAt: string | null;
+    /** As edições que a família reúne, para a tela poder explicar a conta. */
+    members: { code: string; name: string; setType: string }[];
+    ownedUnique: number;
+    /** Soma das quantidades — cópias repetidas incluídas. */
+    ownedCards: number;
+    /** Entradas suas dessa família (uma por impressão). */
+    ownedEntries: number;
+    /** Cartas distintas que a família tem; null quando a Scryfall não respondeu. */
+    totalUnique: number | null;
+    valueUsd: number;
+}
+
+/** Uma carta da edição no fichário — tendo você ou não. */
+export interface SetBinderCardDto {
+    scryfallId: string;
+    oracleId: string;
+    name: string;
+    setCode: string;
+    collectorNumber: string;
+    rarity: string;
+    colors: string[];
+    priceUsd: number | null;
+    imageUrl: string | null;
+    /** Quantas cópias existem na sua coleção, somando impressões e idiomas. */
+    ownedQuantity: number;
+}
+
+/** A edição aberta: o resumo da família e todas as cartas dela. */
+export interface SetBinderDto extends CollectionSetDto {
+    cards: SetBinderCardDto[];
 }

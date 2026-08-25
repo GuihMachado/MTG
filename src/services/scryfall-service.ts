@@ -1,5 +1,5 @@
 import axios from 'axios';
-import type { ScryfallCard } from '../interfaces/card-interface.js';
+import type { ScryfallCard, ScryfallSet } from '../interfaces/card-interface.js';
 
 const SCRYFALL_API = "https://api.scryfall.com";
 
@@ -94,4 +94,64 @@ export async function printsOf(englishName: string): Promise<ScryfallCard[]> {
     return search(`!"${englishName}" include:extras`, { unique: 'prints', order: 'released' });
 }
 
-export default { cardById, cardCollection, search, namedFuzzy, printsOf };
+
+/** O catálogo de edições (~1.050, 620 KB). Quem chama guarda em cache. */
+export async function sets(): Promise<ScryfallSet[]> {
+    await polite();
+    const response = await client.get('/sets');
+    return (response.data?.data ?? []) as ScryfallSet[];
+}
+
+/**
+ * Quantas cartas distintas a busca acha, sem trazer nenhuma. É o denominador
+ * de "34 de 310": unique=cards colapsa as impressões da mesma carta, e a
+ * busca já ignora token e série de arte por padrão.
+ */
+export async function searchCount(query: string): Promise<number | null> {
+    await polite();
+    try {
+        const response = await client.get('/cards/search', {
+            params: { q: query, unique: 'cards' },
+        });
+        const total = Number(response.data?.total_cards);
+        return Number.isFinite(total) ? total : null;
+    } catch {
+        // 404 é "nenhuma carta casou" — zero é resposta, não falha.
+        return 0;
+    }
+}
+
+/**
+ * Todas as páginas de uma busca (175 cartas por página). O teto existe para
+ * uma consulta larga demais não virar uma dúzia de idas à Scryfall.
+ */
+export async function searchAll(
+    query: string,
+    params: Record<string, string> = {},
+    maxPages = 8,
+): Promise<ScryfallCard[]> {
+    const cards: ScryfallCard[] = [];
+    let url: string | null = null;
+    let page = 0;
+
+    while (page < maxPages) {
+        await polite();
+        try {
+            const response: { data: Record<string, unknown> } = url
+                ? await client.get(url)
+                : await client.get('/cards/search', { params: { q: query, ...params } });
+
+            cards.push(...((response.data?.data ?? []) as ScryfallCard[]));
+
+            if (!response.data?.has_more) break;
+            url = String(response.data.next_page);
+            page++;
+        } catch {
+            break;
+        }
+    }
+
+    return cards;
+}
+
+export default { cardById, cardCollection, search, searchAll, searchCount, sets, namedFuzzy, printsOf };

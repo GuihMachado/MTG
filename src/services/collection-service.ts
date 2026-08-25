@@ -2,9 +2,13 @@ import { AppDataSource } from '../data-source.js';
 import { CollectionEntry } from '../models/collection-entry.js';
 import { User } from '../models/user.js';
 import scryfall from './scryfall-service.js';
+import sets, { type SetInfo } from './set-service.js';
 import type { ScryfallCard } from '../interfaces/card-interface.js';
 import type {
     AddEntryPayload,
+    CollectionSetDto,
+    SetBinderCardDto,
+    SetBinderDto,
     CollectionEntryDto,
     CollectionResponse,
     CollectionSummaryDto,
@@ -50,7 +54,15 @@ export function typeLineOf(card: ScryfallCard): string {
     );
 }
 
-function toDto(entry: CollectionEntry): CollectionEntryDto {
+/**
+ * A família da edição não está gravada: ela sai do catálogo da Scryfall, em
+ * cache no servidor. Guardá-la na linha significaria backfill a cada edição
+ * nova — e o dado já está em `setCode`.
+ */
+function toDto(entry: CollectionEntry, catalog: Map<string, SetInfo>): CollectionEntryDto {
+    const info = sets.infoOf(entry.setCode, catalog, entry.setName);
+    const family = sets.infoOf(info.familyCode, catalog, entry.setName);
+
     return {
         id: entry.id,
         scryfallId: entry.scryfallId,
@@ -60,6 +72,9 @@ function toDto(entry: CollectionEntry): CollectionEntryDto {
         artCropUrl: entry.artCropUrl,
         setCode: entry.setCode,
         setName: entry.setName,
+        setFamilyCode: family.code,
+        setFamilyName: family.name,
+        setIconUrl: info.iconUrl ?? family.iconUrl,
         collectorNumber: entry.collectorNumber,
         language: entry.language,
         foil: entry.foil,
@@ -109,7 +124,8 @@ async function getCollection(userId: number): Promise<CollectionResponse> {
         order: { name: 'ASC' },
     });
 
-    const dtos = entries.map(toDto);
+    const catalog = await sets.catalogOf();
+    const dtos = entries.map(entry => toDto(entry, catalog));
     return { entries: dtos, summary: summarize(dtos) };
 }
 
@@ -124,6 +140,7 @@ async function upsert(
     foil: boolean,
 ): Promise<CollectionEntryDto> {
     const repository = entryRepository();
+    const catalog = await sets.catalogOf();
 
     const existing = await repository.findOne({
         where: { user: { id: userId }, scryfallId: card.id, foil },
@@ -133,7 +150,7 @@ async function upsert(
         existing.quantity += quantity;
         existing.priceUsd = priceOf(card, foil);
         existing.pricedAt = new Date();
-        return toDto(await repository.save(existing));
+        return toDto(await repository.save(existing), catalog);
     }
 
     const entry = repository.create({
@@ -155,7 +172,7 @@ async function upsert(
         typeLine: typeLineOf(card),
     });
 
-    return toDto(await repository.save(entry));
+    return toDto(await repository.save(entry), catalog);
 }
 
 /**
@@ -193,7 +210,7 @@ async function setQuantity(
     }
 
     entry.quantity = Math.trunc(quantity);
-    return toDto(await repository.save(entry));
+    return toDto(await repository.save(entry), await sets.catalogOf());
 }
 
 async function removeEntry(userId: number, entryId: string): Promise<void> {
@@ -264,8 +281,163 @@ export async function ownedByOracle(userId: number): Promise<Map<string, number>
     return new Map(rows.map(row => [row.oracleId, Number(row.total)]));
 }
 
+
+/**
+ * As coleções que existem na sua estante — família de edições, não código de
+ * três letras: "The Hobbit" reúne `hob` e `hoc`, porque é assim que se fala
+ * dela na mesa.
+ *
+ * O que você tem é contado em **cartas distintas dessa família**, e não por
+ * oracleId solto na coleção inteira: ter Anel Solar de Commander 2021 não
+ * aproxima ninguém de fechar The Hobbit. É o oposto da regra dos decks, e de
+ * propósito — deck é sobre jogar, coleção é sobre a impressão.
+ */
+async function listSets(userId: number): Promise<CollectionSetDto[]> {
+    const [entries, catalog] = await Promise.all([
+        entryRepository().find({ where: { user: { id: userId } } }),
+        sets.catalogOf(),
+    ]);
+
+    const groups = new Map<string, {
+        info: SetInfo;
+        oracles: Set<string>;
+        ownedCards: number;
+        ownedEntries: number;
+        valueUsd: number;
+    }>();
+
+    for (const entry of entries) {
+        const info = sets.infoOf(entry.setCode, catalog, entry.setName);
+        const family = sets.infoOf(info.familyCode, catalog, entry.setName);
+
+        const group = groups.get(family.code) ?? {
+            info: family,
+            oracles: new Set<string>(),
+            ownedCards: 0,
+            ownedEntries: 0,
+            valueUsd: 0,
+        };
+
+        if (entry.oracleId) group.oracles.add(entry.oracleId);
+        group.ownedCards += entry.quantity;
+        group.ownedEntries += 1;
+        if (entry.priceUsd !== null) group.valueUsd += entry.priceUsd * entry.quantity;
+
+        groups.set(family.code, group);
+    }
+
+    // Em paralelo, e não em fila: o freio da Scryfall separa o **início** das
+    // requisições em 110ms, então esperar cada resposta antes de pedir a
+    // seguinte multiplicaria a espera pelo número de coleções. Dezessete
+    // coleções em fila custam treze segundos; em paralelo, menos de três.
+    const list: CollectionSetDto[] = await Promise.all(
+        [...groups].map(async ([code, group]) => {
+            const totalUnique = await sets.uniqueCountOf(code, catalog).catch(() => null);
+
+            return {
+                code,
+                name: group.info.name,
+                iconUrl: group.info.iconUrl,
+                releasedAt: group.info.releasedAt,
+                members: sets.membersOf(code, catalog).map(member => ({
+                    code: member.code,
+                    name: member.name,
+                    setType: member.setType,
+                })),
+                ownedUnique: group.oracles.size,
+                ownedCards: group.ownedCards,
+                ownedEntries: group.ownedEntries,
+                totalUnique,
+                valueUsd: Math.round(group.valueUsd * 100) / 100,
+            };
+        }),
+    );
+
+    // Mais cartas primeiro: a coleção em que você está investindo é a que você
+    // quer ver. Empate desempata por nome, para a ordem não dançar.
+    return list.sort((a, b) => b.ownedUnique - a.ownedUnique || a.name.localeCompare(b.name, 'pt'));
+}
+
+function imageOf(card: ScryfallCard): string | null {
+    // A miniatura, e não a arte grande: o fichário desenha centenas de
+    // cartas por vez, e a imagem small já tem o dobro da largura do slot.
+    return (
+        card.image_uris?.small ??
+        card.image_uris?.normal ??
+        card.card_faces?.[0]?.image_uris?.small ??
+        card.card_faces?.[0]?.image_uris?.normal ??
+        null
+    );
+}
+
+/**
+ * A edição aberta como fichário: todas as cartas da família na ordem do
+ * número de coleção, com quantas cópias você tem de cada uma. O que falta é o
+ * espaço vazio — não uma lista de compras, como no deck.
+ */
+async function getSetBinder(userId: number, code: string): Promise<SetBinderDto> {
+    const catalog = await sets.catalogOf();
+    const familyCode = sets.infoOf(code, catalog).familyCode;
+
+    const [summaries, cards] = await Promise.all([
+        listSets(userId),
+        sets.cardsOf(familyCode, catalog),
+    ]);
+
+    const summary = summaries.find(item => item.code === familyCode);
+    const family = sets.infoOf(familyCode, catalog);
+    const memberCodes = new Set(sets.membersOf(familyCode, catalog).map(member => member.code));
+
+    // Só as entradas desta família contam para o slot: o fichário é da edição.
+    const entries = await entryRepository().find({ where: { user: { id: userId } } });
+    const owned = new Map<string, number>();
+
+    for (const entry of entries) {
+        const info = sets.infoOf(entry.setCode, catalog, entry.setName);
+        if (info.familyCode !== familyCode && !memberCodes.has(info.code)) continue;
+        owned.set(entry.oracleId, (owned.get(entry.oracleId) ?? 0) + entry.quantity);
+    }
+
+    const binderCards: SetBinderCardDto[] = cards.map(card => ({
+        scryfallId: card.id,
+        oracleId: card.oracle_id ?? '',
+        name: card.name,
+        setCode: (card.set ?? '').toUpperCase(),
+        collectorNumber: card.collector_number ?? '',
+        rarity: card.rarity ?? '',
+        colors: card.color_identity ?? [],
+        priceUsd: priceOf(card, false),
+        imageUrl: imageOf(card),
+        ownedQuantity: owned.get(card.oracle_id ?? '') ?? 0,
+    }));
+
+    return {
+        code: familyCode,
+        name: summary?.name ?? family.name,
+        iconUrl: summary?.iconUrl ?? family.iconUrl,
+        releasedAt: summary?.releasedAt ?? family.releasedAt,
+        members:
+            summary?.members ??
+            sets.membersOf(familyCode, catalog).map(member => ({
+                code: member.code,
+                name: member.name,
+                setType: member.setType,
+            })),
+        ownedUnique: summary?.ownedUnique ?? 0,
+        ownedCards: summary?.ownedCards ?? 0,
+        ownedEntries: summary?.ownedEntries ?? 0,
+        // O total vem da lista de cartas quando ela veio inteira: contar o que
+        // está na mão é mais verdadeiro que uma segunda busca.
+        totalUnique: binderCards.length > 0 ? binderCards.length : summary?.totalUnique ?? null,
+        valueUsd: summary?.valueUsd ?? 0,
+        cards: binderCards,
+    };
+}
+
 export default {
     getCollection,
+    listSets,
+    getSetBinder,
     addEntry,
     setQuantity,
     removeEntry,

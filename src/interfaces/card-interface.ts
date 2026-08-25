@@ -111,3 +111,21 @@ export interface CardDto {
     translated: boolean;
     language: 'pt' | 'en';
 }
+
+/**
+ * Uma edição, como a Scryfall publica em `/sets`. O que interessa aqui é o
+ * parentesco: "The Hobbit" não é uma edição, são três (`hob` + `hoc` + tokens),
+ * e o usuário chama o conjunto inteiro de coleção.
+ */
+export interface ScryfallSet {
+    code: string;
+    name: string;
+    /** Código da edição-mãe; ausente na cabeça da família. Pode ter dois níveis. */
+    parent_set_code?: string;
+    set_type: string;
+    /** Impressões, não cartas distintas — inclui borderless, showcase, promo. */
+    card_count?: number;
+    released_at?: string;
+    icon_svg_uri?: string;
+    digital?: boolean;
+}
