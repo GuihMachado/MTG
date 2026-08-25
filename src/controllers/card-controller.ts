@@ -10,7 +10,9 @@ async function getCardByName(req: Request, res: Response, next: NextFunction) {
             return;
         }
 
-        const card = await cardService.getCardByName(cardName);
+        // A tradução é opt-in: sem `translate=1` a carta sem impressão PT
+        // volta em inglês e nenhum caractere do DeepL é gasto.
+        const card = await cardService.getCardByName(cardName, req.query.translate === '1');
         res.json(card);
     } catch (error: any) {
         if (error.message === "Carta não encontrada no Scryfall.") {

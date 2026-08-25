@@ -19,7 +19,7 @@ const SCRYFALL_API = "https://api.scryfall.com/cards";
  * que qualquer tradução automática. Só quando não existe impressão PT-BR o
  * DeepL entra, e a resposta marca `translated: true` para a tela avisar.
  */
-async function getCardByName(name: string): Promise<CardDto> {
+async function getCardByName(name: string, translate = false): Promise<CardDto> {
     const english = await fetchEnglish(name);
     const facesEn = mapFaces(english, 'en');
 
@@ -36,6 +36,19 @@ async function getCardByName(name: string): Promise<CardDto> {
             facesEn,
             translated: false,
             language: 'pt',
+        };
+    }
+
+    // O DeepL cobra por caractere, então ele só roda quando o usuário pede o
+    // português — a tela abre em inglês e a aba PT dispara a segunda chamada.
+    // A impressão PT da Scryfall (acima) continua de graça e sempre preferida.
+    if (!translate) {
+        return {
+            ...meta(english, null),
+            faces: facesEn,
+            facesEn,
+            translated: false,
+            language: 'en',
         };
     }
 
