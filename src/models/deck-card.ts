@@ -55,4 +55,15 @@ export class DeckCard {
     /** Cabeçalho de seção da lista importada; só 'main' e 'commander' contam. */
     @Column({ type: "varchar", length: 32, default: "main" })
     section: string;
+
+    /**
+     * Mesmo par de colunas da entrada de coleção, e pelo mesmo motivo: a busca
+     * por efeito no detalhe do deck tem de achar também a carta que **falta**,
+     * e essa não tem linha na coleção de onde puxar o texto.
+     */
+    @Column({ type: "text", nullable: true })
+    oracleText: string | null;
+
+    @Column({ type: "text", nullable: true })
+    keywords: string | null;
 }

@@ -42,6 +42,14 @@ export interface CollectionEntryDto {
     manaCost: string | null;
     /** common | uncommon | rare | mythic; "" em linha antiga até o refresh. */
     rarity: string;
+    /**
+     * Texto de regras em inglês, faces juntas — o que a busca por efeito varre.
+     * null em linha antiga até o refresh: sem ele a carta não casa, e a
+     * sugestão de busca simplesmente não a conta.
+     */
+    oracleText: string | null;
+    /** Palavras-chave em inglês ("Connive", "Deathtouch") — os chips de habilidade. */
+    keywords: string[];
     addedAt: string;
     pricedAt: string | null;
 }
@@ -81,6 +89,10 @@ export interface DeckCardDto {
     artCropUrl: string | null;
     /** 'main' | 'commander' | 'sideboard' | … — o parser respeita cabeçalhos. */
     section: string;
+    /** Texto de regras em inglês — a busca por efeito também vale aqui. */
+    oracleText: string | null;
+    /** Palavras-chave em inglês da carta. */
+    keywords: string[];
 }
 
 export interface DeckDto {

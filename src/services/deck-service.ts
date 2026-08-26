@@ -3,7 +3,15 @@ import { Deck } from '../models/deck.js';
 import { DeckCard } from '../models/deck-card.js';
 import { User } from '../models/user.js';
 import scryfall from './scryfall-service.js';
-import { artOf, colorIdentityOf, ownedByOracle, priceOf } from './collection-service.js';
+import {
+    artOf,
+    colorIdentityOf,
+    keywordsOf,
+    oracleTextOf,
+    ownedByOracle,
+    priceOf,
+    splitKeywords,
+} from './collection-service.js';
 import type { ScryfallCard } from '../interfaces/card-interface.js';
 import type { DeckCardDto, DeckDto, ImportItem } from '../interfaces/collection-interface.js';
 
@@ -47,6 +55,8 @@ function match(deck: Deck, owned: Map<string, number>, withCards: boolean): Deck
             priceUsd: card.priceUsd,
             artCropUrl: card.artCropUrl,
             section: card.section,
+            oracleText: card.oracleText,
+            keywords: splitKeywords(card.keywords),
         };
     });
 
@@ -89,6 +99,8 @@ async function getDeck(userId: number, deckId: string): Promise<DeckDto> {
 
     if (!deck) throw new Error("Deck não encontrado.");
 
+    await fillMissingText(deck);
+
     const dto = match(deck, owned, true);
     // Falta comprar primeiro, e o mais caro no topo: é a ordem em que a lista
     // vira decisão de compra.
@@ -98,6 +110,40 @@ async function getDeck(userId: number, deckId: string): Promise<DeckDto> {
     });
 
     return dto;
+}
+
+/**
+ * Retro-preenche o texto das cartas gravadas antes das colunas existirem.
+ *
+ * O deck não tem um `refreshPrices` para pegar carona, então o preenchimento
+ * acontece ao abrir o deck — uma vez por carta, e só nas que estão sem texto.
+ * O identificador é `oracle_id` e não o id da impressão: `deck_cards.scryfallId`
+ * é anulável (lista importada só por nome não tem impressão), e o texto de
+ * regras é da carta, não da impressão.
+ *
+ * Uma falha aqui não pode derrubar a abertura do deck: sem texto, a busca por
+ * efeito simplesmente não acha aquela carta.
+ */
+async function fillMissingText(deck: Deck): Promise<void> {
+    const pending = (deck.cards ?? []).filter(card => card.oracleText === null && card.oracleId);
+    if (pending.length === 0) return;
+
+    try {
+        const oracleIds = [...new Set(pending.map(card => card.oracleId))];
+        const { data } = await scryfall.cardCollection(oracleIds.map(id => ({ oracle_id: id })));
+        const byOracle = new Map(data.map(card => [card.oracle_id ?? '', card]));
+
+        const touched = pending.filter(card => byOracle.has(card.oracleId));
+        for (const card of touched) {
+            const found = byOracle.get(card.oracleId)!;
+            card.oracleText = oracleTextOf(found);
+            card.keywords = keywordsOf(found);
+        }
+
+        if (touched.length > 0) await AppDataSource.getRepository(DeckCard).save(touched);
+    } catch (error) {
+        console.error('Falha ao preencher o texto das cartas do deck:', error);
+    }
 }
 
 /** Deck do commander escolhido: o nome do deck é o nome do commander. */
@@ -169,6 +215,8 @@ async function createDeckFromImport(
                 priceUsd: priceOf(card, item.foil === true),
                 artCropUrl: artOf(card),
                 section: item.section ?? 'main',
+                oracleText: oracleTextOf(card),
+                keywords: keywordsOf(card),
             }),
         );
     }

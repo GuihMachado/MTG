@@ -63,6 +63,42 @@ export function manaCostOf(card: ScryfallCard): string | null {
     return card.mana_cost || card.card_faces?.[0]?.mana_cost || null;
 }
 
+/**
+ * Texto de regras em inglês, sempre — é a única língua que toda impressão da
+ * Scryfall carrega, e o `oracle_text` vem junto até nas cartas em português.
+ *
+ * Dupla face entra com as duas faces separadas por uma linha: quem procura o
+ * efeito do verso não sabe (nem deveria) que a carta tem duas metades.
+ *
+ * Devolve string vazia, nunca null, para carta sem texto de regras (urso 2/2,
+ * terreno básico). Assim `null` na coluna significa uma coisa só — "ainda não
+ * foi preenchida" — e o retro-preenchimento do deck não vai buscar a mesma
+ * carta vazia a cada abertura.
+ */
+export function oracleTextOf(card: ScryfallCard): string {
+    if (card.oracle_text) return card.oracle_text;
+
+    return (card.card_faces ?? [])
+        .map(face => face.oracle_text)
+        .filter((text): text is string => !!text)
+        .join('\n');
+}
+
+/**
+ * Palavras-chave unidas por "|". A Scryfall só publica o array em inglês — não
+ * existe lista de palavras-chave em português na API —, então é em inglês que
+ * o chip de habilidade aparece.
+ */
+export function keywordsOf(card: ScryfallCard): string | null {
+    const list = card.keywords ?? [];
+    return list.length > 0 ? list.join('|') : null;
+}
+
+/** "Connive|Deathtouch" de volta para lista; null e "" viram lista vazia. */
+export function splitKeywords(value: string | null): string[] {
+    return value ? value.split('|').filter(Boolean) : [];
+}
+
 export function typeLineOf(card: ScryfallCard): string {
     return (
         card.printed_type_line ??
@@ -104,6 +140,8 @@ function toDto(entry: CollectionEntry, catalog: Map<string, SetInfo>): Collectio
         typeLine: entry.typeLine,
         manaCost: entry.manaCost,
         rarity: entry.rarity,
+        oracleText: entry.oracleText,
+        keywords: splitKeywords(entry.keywords),
         addedAt: entry.addedAt?.toISOString?.() ?? new Date().toISOString(),
         pricedAt: entry.pricedAt?.toISOString?.() ?? null,
     };
@@ -175,6 +213,8 @@ async function upsert(
         existing.imageUrl = imageOf(card);
         existing.manaCost = manaCostOf(card);
         existing.rarity = card.rarity ?? '';
+        existing.oracleText = oracleTextOf(card);
+        existing.keywords = keywordsOf(card);
         return toDto(await repository.save(existing), catalog);
     }
 
@@ -198,6 +238,8 @@ async function upsert(
         typeLine: typeLineOf(card),
         manaCost: manaCostOf(card),
         rarity: card.rarity ?? '',
+        oracleText: oracleTextOf(card),
+        keywords: keywordsOf(card),
     });
 
     return toDto(await repository.save(entry), catalog);
@@ -295,6 +337,8 @@ async function refreshPrices(userId: number): Promise<{ updated: number }> {
         entry.imageUrl = imageOf(card);
         entry.manaCost = manaCostOf(card);
         entry.rarity = card.rarity ?? '';
+        entry.oracleText = oracleTextOf(card);
+        entry.keywords = keywordsOf(card);
         updated++;
     }
 

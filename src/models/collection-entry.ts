@@ -105,6 +105,23 @@ export class CollectionEntry {
     @Column({ type: "varchar", length: 16, default: "" })
     rarity: string;
 
+    /**
+     * Texto de regras em inglês (`oracle_text`), com as duas faces juntas nas
+     * cartas de dupla face. É o que a busca por efeito varre — em inglês porque
+     * é a única língua que toda impressão tem, e a que a Scryfall canoniza.
+     * Linhas antigas são preenchidas pelo refreshPrices, como o imageUrl.
+     */
+    @Column({ type: "text", nullable: true })
+    oracleText: string | null;
+
+    /**
+     * Palavras-chave da Scryfall unidas por "|" ("Connive|Deathtouch"). Ficam
+     * numa coluna própria porque o chip de habilidade filtra por elas sem
+     * varrer texto: `keywords` é a lista fechada, `oracleText` é a prosa.
+     */
+    @Column({ type: "text", nullable: true })
+    keywords: string | null;
+
     @CreateDateColumn({ type: "timestamptz" })
     addedAt: Date;
 }
