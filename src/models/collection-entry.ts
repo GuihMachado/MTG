@@ -48,6 +48,11 @@ export class CollectionEntry {
     @Column({ type: "text", nullable: true })
     artCropUrl: string | null;
 
+    /** Carta inteira (imagem `small` da Scryfall); linhas antigas são
+     *  preenchidas pelo refreshPrices, que já roda a cada abertura da coleção. */
+    @Column({ type: "text", nullable: true })
+    imageUrl: string | null;
+
     @Column({ type: "varchar", length: 16, default: "" })
     setCode: string;
 

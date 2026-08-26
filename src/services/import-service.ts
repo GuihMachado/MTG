@@ -1,6 +1,7 @@
 import axios from 'axios';
 import scryfall from './scryfall-service.js';
-import { artOf, colorIdentityOf, priceOf, printedName, typeLineOf } from './collection-service.js';
+import sets, { type SetInfo } from './set-service.js';
+import { artOf, colorIdentityOf, imageOf, priceOf, printedName, typeLineOf } from './collection-service.js';
 import type { ScryfallCard } from '../interfaces/card-interface.js';
 import type {
     ResolutionDto,
@@ -19,7 +20,9 @@ import type {
  * Nada aqui grava: quem grava é a tela de revisão, depois de o usuário decidir.
  */
 
-export function toPrint(card: ScryfallCard): ResolvedPrint {
+/** O catálogo é opcional de propósito: só o seletor de impressões mostra o
+ *  símbolo da edição — a resolução de lista não paga essa ida ao catálogo. */
+export function toPrint(card: ScryfallCard, catalog?: Map<string, SetInfo>): ResolvedPrint {
     return {
         scryfallId: card.id,
         oracleId: card.oracle_id ?? '',
@@ -32,6 +35,8 @@ export function toPrint(card: ScryfallCard): ResolvedPrint {
         priceUsd: priceOf(card, false),
         priceUsdFoil: priceOf(card, true),
         artCropUrl: artOf(card),
+        imageUrl: imageOf(card),
+        setIconUrl: catalog ? sets.infoOf(card.set ?? '', catalog).iconUrl : null,
         typeLine: typeLineOf(card),
         colors: colorIdentityOf(card) ? colorIdentityOf(card).split('') : [],
         rarity: card.rarity ?? '',
@@ -152,7 +157,8 @@ async function resolveOne(line: ResolveLine): Promise<ResolutionDto> {
             alternatives: others
                 .filter(card => card.id !== fuzzy.id)
                 .slice(0, 4)
-                .map(toPrint),
+                // Sem point-free: o índice do map entraria como catálogo.
+                .map(card => toPrint(card)),
         };
     }
 
@@ -208,12 +214,17 @@ async function printsOf(name: string, allLanguages = false): Promise<ResolvedPri
     if (!english) throw new Error("Carta não encontrada no Scryfall.");
 
     const languageFilter = allLanguages ? '' : ' (lang:en or lang:pt)';
-    const prints = await scryfall.search(
-        `!"${english.name}" include:extras include:multilingual${languageFilter}`,
-        { unique: 'prints', order: 'released' },
-    );
+    const [prints, catalog] = await Promise.all([
+        scryfall.search(
+            `!"${english.name}" include:extras include:multilingual${languageFilter}`,
+            { unique: 'prints', order: 'released' },
+        ),
+        // O símbolo da edição vem do catálogo em cache — o seletor mostra o
+        // ícone ao lado da sigla, e a sigla sozinha não diz nada a quem escolhe.
+        sets.catalogOf(),
+    ]);
 
-    return (prints.length ? prints : [english]).map(toPrint);
+    return (prints.length ? prints : [english]).map(card => toPrint(card, catalog));
 }
 
 // ─── Import por link ────────────────────────────────────────────────────────

@@ -30,6 +30,21 @@ export function artOf(card: ScryfallCard): string | null {
     return card.image_uris?.art_crop ?? card.card_faces?.[0]?.image_uris?.art_crop ?? null;
 }
 
+/**
+ * A carta inteira, na miniatura `small` — e não na `normal`: a grade da coleção
+ * desenha centenas de cartas por vez, e a small já tem o dobro da largura do
+ * maior slot que a usa.
+ */
+export function imageOf(card: ScryfallCard): string | null {
+    return (
+        card.image_uris?.small ??
+        card.image_uris?.normal ??
+        card.card_faces?.[0]?.image_uris?.small ??
+        card.card_faces?.[0]?.image_uris?.normal ??
+        null
+    );
+}
+
 /** Nome na língua da impressão — dupla face não traz printed_name na raiz. */
 export function printedName(card: ScryfallCard): string {
     if (card.printed_name) return card.printed_name;
@@ -70,6 +85,7 @@ function toDto(entry: CollectionEntry, catalog: Map<string, SetInfo>): Collectio
         name: entry.name,
         nameEn: entry.nameEn,
         artCropUrl: entry.artCropUrl,
+        imageUrl: entry.imageUrl,
         setCode: entry.setCode,
         setName: entry.setName,
         setFamilyCode: family.code,
@@ -150,6 +166,7 @@ async function upsert(
         existing.quantity += quantity;
         existing.priceUsd = priceOf(card, foil);
         existing.pricedAt = new Date();
+        existing.imageUrl = imageOf(card);
         return toDto(await repository.save(existing), catalog);
     }
 
@@ -160,6 +177,7 @@ async function upsert(
         name: printedName(card),
         nameEn: card.name,
         artCropUrl: artOf(card),
+        imageUrl: imageOf(card),
         setCode: (card.set ?? '').toUpperCase(),
         setName: card.set_name ?? '',
         collectorNumber: card.collector_number ?? '',
@@ -261,6 +279,9 @@ async function refreshPrices(userId: number): Promise<{ updated: number }> {
 
         entry.priceUsd = priceOf(card, entry.foil);
         entry.pricedAt = now;
+        // Retro-preenche as linhas de antes da coluna: este refresh roda a cada
+        // abertura da coleção, então a imagem chega sem migração de dados.
+        entry.imageUrl = imageOf(card);
         updated++;
     }
 
@@ -356,18 +377,6 @@ async function listSets(userId: number): Promise<CollectionSetDto[]> {
     // Mais cartas primeiro: a coleção em que você está investindo é a que você
     // quer ver. Empate desempata por nome, para a ordem não dançar.
     return list.sort((a, b) => b.ownedUnique - a.ownedUnique || a.name.localeCompare(b.name, 'pt'));
-}
-
-function imageOf(card: ScryfallCard): string | null {
-    // A miniatura, e não a arte grande: o fichário desenha centenas de
-    // cartas por vez, e a imagem small já tem o dobro da largura do slot.
-    return (
-        card.image_uris?.small ??
-        card.image_uris?.normal ??
-        card.card_faces?.[0]?.image_uris?.small ??
-        card.card_faces?.[0]?.image_uris?.normal ??
-        null
-    );
 }
 
 /**
