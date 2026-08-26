@@ -19,7 +19,7 @@ export interface CollectionEntryDto {
     /** Sempre em inglês, para busca e casamento. */
     nameEn: string;
     artCropUrl: string | null;
-    /** Carta inteira (imagem `small`): a lista e a grade mostram a carta, não a arte. */
+    /** Carta inteira (imagem `normal`): a lista e a grade mostram a carta, não a arte. */
     imageUrl: string | null;
     setCode: string;
     setName: string;
@@ -139,7 +139,7 @@ export interface ResolvedPrint {
     priceUsd: number | null;
     priceUsdFoil: number | null;
     artCropUrl: string | null;
-    /** Carta inteira (imagem `small`) — a folha de adicionar mostra a carta. */
+    /** Carta inteira (imagem `normal`) — a folha de adicionar mostra a carta. */
     imageUrl: string | null;
     /** Símbolo da edição; só o seletor de impressões o recebe (exige o catálogo). */
     setIconUrl: string | null;

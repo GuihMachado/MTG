@@ -31,18 +31,17 @@ export function artOf(card: ScryfallCard): string | null {
 }
 
 /**
- * A carta inteira, na miniatura `small` — e não na `normal`: a grade da coleção
- * desenha centenas de cartas por vez, e a small já tem o dobro da largura do
- * maior slot que a usa.
+ * A carta inteira. O padrão é a `normal` (488px): num celular com DPR 2–3 a
+ * célula da grade pede ~300px físicos, e a `small` (146px) sai embaçada — é a
+ * mesma imagem que a aba de proxies usa. O fichário pede `small` de propósito:
+ * são centenas de cartas numa página só.
  */
-export function imageOf(card: ScryfallCard): string | null {
-    return (
-        card.image_uris?.small ??
-        card.image_uris?.normal ??
-        card.card_faces?.[0]?.image_uris?.small ??
-        card.card_faces?.[0]?.image_uris?.normal ??
-        null
-    );
+export function imageOf(card: ScryfallCard, size: 'normal' | 'small' = 'normal'): string | null {
+    const uris = card.image_uris ?? card.card_faces?.[0]?.image_uris;
+    if (!uris) return null;
+    return size === 'small'
+        ? uris.small ?? uris.normal ?? null
+        : uris.normal ?? uris.large ?? uris.small ?? null;
 }
 
 /** Nome na língua da impressão — dupla face não traz printed_name na raiz. */
@@ -416,7 +415,7 @@ async function getSetBinder(userId: number, code: string): Promise<SetBinderDto>
         rarity: card.rarity ?? '',
         colors: card.color_identity ?? [],
         priceUsd: priceOf(card, false),
-        imageUrl: imageOf(card),
+        imageUrl: imageOf(card, 'small'),
         ownedQuantity: owned.get(card.oracle_id ?? '') ?? 0,
     }));
 
