@@ -96,6 +96,15 @@ export class CollectionEntry {
     @Column({ type: "varchar", length: 160, default: "" })
     typeLine: string;
 
+    /** Custo de mana da face frontal ("{1}{W}"); a grade o desenha em símbolo.
+     *  Linhas antigas são preenchidas pelo refreshPrices, como o imageUrl. */
+    @Column({ type: "varchar", length: 80, nullable: true })
+    manaCost: string | null;
+
+    /** common | uncommon | rare | mythic — o selo da grade. */
+    @Column({ type: "varchar", length: 16, default: "" })
+    rarity: string;
+
     @CreateDateColumn({ type: "timestamptz" })
     addedAt: Date;
 }

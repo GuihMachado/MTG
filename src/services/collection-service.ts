@@ -58,6 +58,11 @@ export function colorIdentityOf(card: ScryfallCard): string {
     return (card.color_identity ?? []).join('');
 }
 
+/** Custo da face frontal — dupla face não traz mana_cost na raiz. */
+export function manaCostOf(card: ScryfallCard): string | null {
+    return card.mana_cost || card.card_faces?.[0]?.mana_cost || null;
+}
+
 export function typeLineOf(card: ScryfallCard): string {
     return (
         card.printed_type_line ??
@@ -97,6 +102,8 @@ function toDto(entry: CollectionEntry, catalog: Map<string, SetInfo>): Collectio
         priceUsd: entry.priceUsd,
         colors: entry.colors ? entry.colors.split('') : [],
         typeLine: entry.typeLine,
+        manaCost: entry.manaCost,
+        rarity: entry.rarity,
         addedAt: entry.addedAt?.toISOString?.() ?? new Date().toISOString(),
         pricedAt: entry.pricedAt?.toISOString?.() ?? null,
     };
@@ -166,6 +173,8 @@ async function upsert(
         existing.priceUsd = priceOf(card, foil);
         existing.pricedAt = new Date();
         existing.imageUrl = imageOf(card);
+        existing.manaCost = manaCostOf(card);
+        existing.rarity = card.rarity ?? '';
         return toDto(await repository.save(existing), catalog);
     }
 
@@ -187,6 +196,8 @@ async function upsert(
         pricedAt: new Date(),
         colors: colorIdentityOf(card),
         typeLine: typeLineOf(card),
+        manaCost: manaCostOf(card),
+        rarity: card.rarity ?? '',
     });
 
     return toDto(await repository.save(entry), catalog);
@@ -278,9 +289,12 @@ async function refreshPrices(userId: number): Promise<{ updated: number }> {
 
         entry.priceUsd = priceOf(card, entry.foil);
         entry.pricedAt = now;
-        // Retro-preenche as linhas de antes da coluna: este refresh roda a cada
-        // abertura da coleção, então a imagem chega sem migração de dados.
+        // Retro-preenche as linhas de antes das colunas novas: este refresh
+        // roda a cada abertura da coleção, então imagem, custo e raridade
+        // chegam sem migração de dados.
         entry.imageUrl = imageOf(card);
+        entry.manaCost = manaCostOf(card);
+        entry.rarity = card.rarity ?? '';
         updated++;
     }
 
