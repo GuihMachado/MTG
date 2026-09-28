@@ -125,7 +125,42 @@ export interface ImportPayload {
     /** Só quando destino é deck. */
     deckName?: string;
     commanderScryfallId?: string;
+    /** Cores escolhidas no formulário; vencem a identidade do commander. */
+    colors?: string[] | string;
+    /**
+     * Deck que já existe e recebe a lista (o "Adicionar lista"). Sem ele, a
+     * importação cria um deck novo.
+     */
+    deckId?: string;
     items: ImportItem[];
+}
+
+/** Criar e editar deck pelo formulário. Todos opcionais na edição. */
+export interface DeckPayload {
+    name?: string | undefined;
+    commanderScryfallId?: string | undefined;
+    colors?: string[] | string | undefined;
+}
+
+/**
+ * Um deck como opção de assento: o bastante para desenhar a linha do select,
+ * sem cartas e sem o casamento com a coleção (que é do dono, não da mesa).
+ */
+export interface DeckOptionDto {
+    id: string;
+    name: string;
+    commanderName: string | null;
+    commanderArtUrl: string | null;
+    colors: string[];
+    owner: { id: number; name: string };
+}
+
+/** O que a tela de nova partida precisa numa chamada só. */
+export interface TableDecksDto {
+    /** Decks de todas as contas ativas: os próprios e os que podem ser emprestados. */
+    decks: DeckOptionDto[];
+    /** Último deck que cada jogador levou à mesa (id do usuário → id do deck). */
+    lastDeckByUser: Record<string, string>;
 }
 
 /** Uma linha de lista já quebrada pelo front (o parser é puro e mora lá). */

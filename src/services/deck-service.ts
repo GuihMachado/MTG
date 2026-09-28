@@ -5,7 +5,6 @@ import { User } from '../models/user.js';
 import scryfall from './scryfall-service.js';
 import {
     artOf,
-    colorIdentityOf,
     keywordsOf,
     oracleTextOf,
     ownedByOracle,
@@ -13,9 +12,79 @@ import {
     splitKeywords,
 } from './collection-service.js';
 import type { ScryfallCard } from '../interfaces/card-interface.js';
-import type { DeckCardDto, DeckDto, ImportItem } from '../interfaces/collection-interface.js';
+import type {
+    DeckCardDto,
+    DeckDto,
+    DeckOptionDto,
+    DeckPayload,
+    ImportItem,
+    TableDecksDto,
+} from '../interfaces/collection-interface.js';
 
 const deckRepository = () => AppDataSource.getRepository(Deck);
+
+const WUBRG = ['W', 'U', 'B', 'R', 'G'];
+
+/**
+ * Cores escolhidas no formulário, em qualquer formato que o cliente mande
+ * (`['U','W']`, `"WU"`, `"W/U"`), gravadas como o deck guarda: `"WU"`, na
+ * ordem WUBRG. `null` quando o cliente não mandou cores — aí vale a identidade
+ * do commander.
+ */
+export function normalizeColors(input: unknown): string | null {
+    if (input === undefined || input === null) return null;
+
+    const raw = Array.isArray(input) ? input.join('') : typeof input === 'string' ? input : '';
+    const letters = new Set(raw.toUpperCase().split(''));
+
+    return WUBRG.filter(color => letters.has(color)).join('');
+}
+
+/** O deck guarda `"WUB"`; a partida sempre guardou `"W/U/B"`. */
+export function toMatchColors(deckColors: string): string {
+    return deckColorList(deckColors).join('/');
+}
+
+/**
+ * Cores gravadas, em WUBRG. A Scryfall publica `color_identity` em ordem
+ * alfabética (Atraxa vem "BGUW"), e decks antigos foram gravados assim: a
+ * ordem importa porque a placa se tinge pela primeira cor.
+ */
+function deckColorList(deckColors: string): string[] {
+    return (normalizeColors(deckColors) ?? '').split('').filter(Boolean);
+}
+
+/** Identidade de cor do commander, já em WUBRG. */
+function commanderColors(card: ScryfallCard): string {
+    return normalizeColors(card.color_identity ?? []) ?? '';
+}
+
+/** O nome que vai para `match_players.commander` — deck sem commander usa o nome. */
+export function commanderSnapshot(deck: Pick<Deck, 'commanderName' | 'name'>): string {
+    return (deck.commanderName || deck.name).slice(0, 120);
+}
+
+/** Commander pedido pelo formulário. Id que a Scryfall não conhece é erro, não silêncio. */
+async function fetchCommander(scryfallId: string | undefined): Promise<ScryfallCard | null> {
+    if (!scryfallId) return null;
+
+    try {
+        return await scryfall.cardById(scryfallId);
+    } catch {
+        throw new Error("Não achei esse commander na Scryfall. Escolha de novo.");
+    }
+}
+
+function toOption(deck: Deck, owner: { id: number; name: string }): DeckOptionDto {
+    return {
+        id: deck.id,
+        name: deck.name,
+        commanderName: deck.commanderName,
+        commanderArtUrl: deck.commanderArtUrl,
+        colors: deckColorList(deck.colors),
+        owner: { id: owner.id, name: owner.name },
+    };
+}
 
 /** Sideboard não conta no "cabe no que eu tenho": o deck é o que vai à mesa. */
 const COUNTED_SECTIONS = new Set(['main', 'commander']);
@@ -65,7 +134,7 @@ function match(deck: Deck, owned: Map<string, number>, withCards: boolean): Deck
         name: deck.name,
         commanderName: deck.commanderName,
         commanderArtUrl: deck.commanderArtUrl,
-        colors: deck.colors ? deck.colors.split('') : [],
+        colors: deckColorList(deck.colors),
         totalCards,
         ownedCards,
         missingCards,
@@ -146,16 +215,19 @@ async function fillMissingText(deck: Deck): Promise<void> {
     }
 }
 
-/** Deck do commander escolhido: o nome do deck é o nome do commander. */
-async function createDeck(
-    userId: number,
-    payload: { name?: string | undefined; commanderScryfallId?: string | undefined },
-): Promise<DeckDto> {
-    const commander = payload.commanderScryfallId
-        ? await scryfall.cardById(payload.commanderScryfallId).catch(() => null)
-        : null;
+/**
+ * Deck pelo formulário: nome, commander e cores, sem lista. Sem cores no
+ * corpo, vale a identidade do commander; sem nome, o nome do commander.
+ */
+async function createDeck(userId: number, payload: DeckPayload): Promise<DeckDto> {
+    const saved = await insertDeck(userId, payload);
+    return match({ ...saved, cards: [] } as Deck, new Map(), true);
+}
 
-    const name = (payload.name ?? commander?.name ?? '').trim();
+async function insertDeck(userId: number, payload: DeckPayload): Promise<Deck> {
+    const commander = await fetchCommander(payload.commanderScryfallId);
+
+    const name = String(payload.name ?? '').trim() || commander?.name || '';
     if (!name) throw new Error("O deck precisa de um nome.");
 
     const deck = deckRepository().create({
@@ -163,12 +235,58 @@ async function createDeck(
         name: name.slice(0, 160),
         commanderName: commander?.name ?? null,
         commanderArtUrl: commander ? artOf(commander) : null,
-        colors: commander ? colorIdentityOf(commander) : '',
+        colors: normalizeColors(payload.colors) ?? (commander ? commanderColors(commander) : ''),
         cards: [],
     });
 
-    const saved = await deckRepository().save(deck);
-    return match({ ...saved, cards: [] } as Deck, new Map(), true);
+    return deckRepository().save(deck);
+}
+
+/**
+ * O "+ Novo deck" da partida: o deck nasce na conta do jogador do assento,
+ * não na de quem está com o celular. É a única escrita numa conta alheia —
+ * editar, pôr lista e apagar continuam só com o dono.
+ */
+async function createDeckFor(ownerId: number, payload: DeckPayload): Promise<DeckOptionDto> {
+    const owner = await AppDataSource.getRepository(User).findOne({
+        where: { id: ownerId, isActive: true },
+        select: { id: true, name: true },
+    });
+    if (!owner) throw new Error("Esse jogador não existe ou está desativado.");
+
+    const saved = await insertDeck(owner.id, payload);
+    return toOption(saved, owner);
+}
+
+/**
+ * Todos os decks que podem ir à mesa: os de qualquer conta ativa, porque o
+ * assento aceita deck emprestado. Vem junto o último deck que cada jogador
+ * levou à mesa — é o que o assento pré-seleciona.
+ */
+async function tableDecks(): Promise<TableDecksDto> {
+    const decks = await deckRepository()
+        .createQueryBuilder('deck')
+        .innerJoin('deck.user', 'owner')
+        .select(['deck.id', 'deck.name', 'deck.commanderName', 'deck.commanderArtUrl', 'deck.colors', 'deck.updatedAt'])
+        .addSelect(['owner.id', 'owner.name'])
+        .where('owner.isActive = true')
+        .orderBy('deck.updatedAt', 'DESC')
+        .getMany();
+
+    // DISTINCT ON fica com a primeira linha por jogador na ordem pedida: a
+    // partida mais recente em que ele sentou com um deck vinculado.
+    const rows: { userId: number; deckId: string }[] = await AppDataSource.query(
+        `SELECT DISTINCT ON (mp.user_id) mp.user_id AS "userId", mp.deck_id AS "deckId"
+           FROM match_players mp
+           JOIN matches m ON m.id = mp.match_id
+          WHERE mp.deck_id IS NOT NULL
+          ORDER BY mp.user_id, m."matchDate" DESC, m.id DESC`,
+    );
+
+    return {
+        decks: decks.map(deck => toOption(deck, deck.user)),
+        lastDeckByUser: Object.fromEntries(rows.map(row => [String(row.userId), row.deckId])),
+    };
 }
 
 /**
@@ -177,7 +295,12 @@ async function createDeck(
  */
 async function createDeckFromImport(
     userId: number,
-    payload: { deckName?: string | undefined; commanderScryfallId?: string | undefined; items: ImportItem[] },
+    payload: {
+        deckName?: string | undefined;
+        commanderScryfallId?: string | undefined;
+        colors?: unknown;
+        items: ImportItem[];
+    },
 ): Promise<DeckDto> {
     const ids = [...new Set(payload.items.map(item => item.scryfallId).filter(Boolean))];
     const { data } = await scryfall.cardCollection(ids.map(id => ({ id })));
@@ -186,12 +309,72 @@ async function createDeckFromImport(
     const commanderId =
         payload.commanderScryfallId ??
         payload.items.find(item => item.section === 'commander')?.scryfallId;
-    const commander = commanderId ? byId.get(commanderId) ?? null : null;
+    // O commander do formulário nem sempre está na lista colada (muita
+    // exportação põe o commander fora dela): nesse caso ele vem por id.
+    const commander = commanderId
+        ? byId.get(commanderId) ?? (await fetchCommander(payload.commanderScryfallId))
+        : null;
 
     const name = (payload.deckName ?? commander?.name ?? 'Deck importado').trim();
+    const cards = toDeckCards(payload.items, byId);
 
+    const deck = deckRepository().create({
+        user: { id: userId } as User,
+        name: name.slice(0, 160),
+        commanderName: commander?.name ?? null,
+        commanderArtUrl: commander ? artOf(commander) : null,
+        colors:
+            normalizeColors(payload.colors) ??
+            (commander ? commanderColors(commander) : identityOf(cards, byId)),
+        cards,
+    });
+
+    const saved = await deckRepository().save(deck);
+    return getDeck(userId, saved.id);
+}
+
+/**
+ * O "Adicionar lista" de um deck que já existe (criado sem lista, ou pela
+ * partida): as cartas trocam, o resto do deck fica. Commander e cores só são
+ * preenchidos pela lista quando o deck não tinha — o que o dono escolheu no
+ * formulário vale mais que um cabeçalho de lista.
+ */
+async function replaceDeckList(userId: number, deckId: string, items: ImportItem[]): Promise<DeckDto> {
+    const deck = await deckRepository().findOne({ where: { id: deckId, user: { id: userId } } });
+    if (!deck) throw new Error("Deck não encontrado.");
+
+    const ids = [...new Set(items.map(item => item.scryfallId).filter(Boolean))];
+    const { data } = await scryfall.cardCollection(ids.map(id => ({ id })));
+    const byId = new Map(data.map(card => [card.id, card]));
+    const cards = toDeckCards(items, byId);
+
+    if (!deck.commanderName) {
+        const commanderId = items.find(item => item.section === 'commander')?.scryfallId;
+        const commander = commanderId ? byId.get(commanderId) : undefined;
+        if (commander) {
+            deck.commanderName = commander.name;
+            deck.commanderArtUrl = artOf(commander);
+            if (!deck.colors) deck.colors = commanderColors(commander);
+        }
+    }
+    if (!deck.colors) deck.colors = identityOf(cards, byId);
+
+    await AppDataSource.transaction(async manager => {
+        await manager.delete(DeckCard, { deck: { id: deck.id } });
+        for (const card of cards) card.deck = deck;
+        await manager.save(DeckCard, cards);
+        // A data de atualização sobe junto: é ela que ordena a lista de decks.
+        deck.updatedAt = new Date();
+        await manager.save(Deck, deck);
+    });
+
+    return getDeck(userId, deck.id);
+}
+
+/** Uma linha por carta e seção: a mesma carta em duas linhas da lista soma. */
+function toDeckCards(items: ImportItem[], byId: Map<string, ScryfallCard>): DeckCard[] {
     const cards: DeckCard[] = [];
-    for (const item of payload.items) {
+    for (const item of items) {
         const card = byId.get(item.scryfallId);
         if (!card) continue;
 
@@ -221,17 +404,7 @@ async function createDeckFromImport(
         );
     }
 
-    const deck = deckRepository().create({
-        user: { id: userId } as User,
-        name: name.slice(0, 160),
-        commanderName: commander?.name ?? null,
-        commanderArtUrl: commander ? artOf(commander) : null,
-        colors: commander ? colorIdentityOf(commander) : identityOf(cards, byId),
-        cards,
-    });
-
-    const saved = await deckRepository().save(deck);
-    return getDeck(userId, saved.id);
+    return cards;
 }
 
 /**
@@ -249,16 +422,33 @@ function identityOf(cards: DeckCard[], byId: Map<string, ScryfallCard>): string 
     return ['W', 'U', 'B', 'R', 'G'].filter(color => colors.has(color)).join('');
 }
 
-async function renameDeck(userId: number, deckId: string, name: string): Promise<DeckDto> {
+/**
+ * Editar pelo mesmo formulário da criação. Cada campo é opcional: o renomear
+ * antigo (só `name`) continua valendo. Trocar o commander sem mandar cores
+ * leva a identidade do novo; cores mandadas vencem sempre. Partidas antigas
+ * não mudam — elas guardam o próprio retrato.
+ */
+async function updateDeck(userId: number, deckId: string, payload: DeckPayload): Promise<DeckDto> {
     const deck = await deckRepository().findOne({ where: { id: deckId, user: { id: userId } } });
     if (!deck) throw new Error("Deck não encontrado.");
 
-    const trimmed = (name ?? '').trim();
-    if (!trimmed) throw new Error("O deck precisa de um nome.");
+    if (payload.name !== undefined) {
+        const trimmed = String(payload.name ?? '').trim();
+        if (!trimmed) throw new Error("O deck precisa de um nome.");
+        deck.name = trimmed.slice(0, 160);
+    }
 
-    deck.name = trimmed.slice(0, 160);
+    const commander = await fetchCommander(payload.commanderScryfallId);
+    if (commander) {
+        deck.commanderName = commander.name;
+        deck.commanderArtUrl = artOf(commander);
+        deck.colors = commanderColors(commander);
+    }
+
+    const colors = normalizeColors(payload.colors);
+    if (colors !== null) deck.colors = colors;
+
     await deckRepository().save(deck);
-
     return getDeck(userId, deckId);
 }
 
@@ -274,6 +464,9 @@ export default {
     getDeck,
     createDeck,
     createDeckFromImport,
-    renameDeck,
+    replaceDeckList,
+    createDeckFor,
+    tableDecks,
+    updateDeck,
     removeDeck,
 };

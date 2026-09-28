@@ -111,8 +111,15 @@ async function importList(req: Request, res: Response, next: NextFunction) {
             return;
         }
 
+        if (payload.destination === 'deck' && typeof payload.deckId === 'string' && payload.deckId) {
+            const deck = await deckService.replaceDeckList(currentUser(req), payload.deckId, items);
+            res.json({ destination: 'deck', deck });
+            return;
+        }
+
         if (payload.destination === 'deck') {
             const deck = await deckService.createDeckFromImport(currentUser(req), {
+                colors: payload.colors,
                 deckName: payload.deckName,
                 commanderScryfallId: payload.commanderScryfallId,
                 items,

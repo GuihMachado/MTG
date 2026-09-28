@@ -38,8 +38,8 @@ const client = new pg.Client(
 
 /**
  * Tudo o que a versão atual precisa e o `synchronize` NÃO cria em produção
- * (ele fica desligado lá). Vem de três releases: regras da casa + 4Fun, perfil,
- * e a coleção.
+ * (ele fica desligado lá). Vem de quatro releases: regras da casa + 4Fun, perfil,
+ * a coleção e o deck na partida.
  */
 const TABLES = [
     { name: 'house_rules', file: '2026-08-24-schema-pendente.sql' },
@@ -51,6 +51,7 @@ const TABLES = [
 const COLUMNS = [
     { table: 'matches', column: 'isFun', file: '2026-08-24-schema-pendente.sql' },
     { table: 'users', column: 'avatar', file: '2026-08-24-schema-pendente.sql' },
+    { table: 'match_players', column: 'deck_id', file: '2026-09-28-deck-na-partida.sql' },
 ];
 
 await client.connect();
@@ -72,7 +73,8 @@ for (const table of TABLES) {
 
 const { rows: columns } = await client.query(
     `SELECT table_name, column_name FROM information_schema.columns
-      WHERE (table_name, column_name) IN (('matches','isFun'), ('users','avatar'))`,
+      WHERE (table_name, column_name) IN (${COLUMNS.map((_, i) => `($${i * 2 + 1}, $${i * 2 + 2})`).join(', ')})`,
+    COLUMNS.flatMap(item => [item.table, item.column]),
 );
 const foundColumns = new Set(columns.map(row => `${row.table_name}.${row.column_name}`));
 

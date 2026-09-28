@@ -1,9 +1,16 @@
 import { In } from "typeorm";
 import { AppDataSource } from "../data-source.js";
-import type { CreateMatch, FinishMatch } from "../interfaces/match-interface.js";
+import type { CreateMatch, FinishMatch, MatchDeckDto } from "../interfaces/match-interface.js";
 import { MatchPlayer } from "../models/match-player.js";
 import { Match } from "../models/match.js";
 import { User } from "../models/user.js";
+import { Deck } from "../models/deck.js";
+import { commanderSnapshot, toMatchColors } from "./deck-service.js";
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Relações de toda leitura de partida. O dono do deck entra depois, em describeDecks. */
+const MATCH_RELATIONS = ["playersConnection", "playersConnection.user", "playersConnection.deck", "winner"];
 
 const SCRYFALL_IMAGE_API = "https://api.scryfall.com/cards/named";
 
@@ -17,17 +24,19 @@ export class MatchService {
 
     async getAllMatches() {
         const matches = await this.matchRepository.find({
-            relations: ["playersConnection", "playersConnection.user", "winner"]
+            relations: MATCH_RELATIONS
         });
-        return matches;
+        return this.describeDecks(matches);
     }
 
     async getMatch(matchId: number) {
         const match = await this.matchRepository.findOne({
             where: { id: matchId },
-            relations: ["playersConnection", "playersConnection.user", "winner"]
+            relations: MATCH_RELATIONS
         });
-        return match;
+        if (!match) return match;
+        const [described] = await this.describeDecks([match]);
+        return described;
     }
 
     async getMatchesByUser(userId: number) {
@@ -42,11 +51,47 @@ export class MatchService {
 
         if (rows.length === 0) return [];
 
-        return await this.matchRepository.find({
+        const matches = await this.matchRepository.find({
             where: { id: In(rows.map(r => Number(r.id))) },
-            relations: ["playersConnection", "playersConnection.user", "winner"],
+            relations: MATCH_RELATIONS,
             order: { id: "DESC" }
         });
+        return this.describeDecks(matches);
+    }
+
+    /**
+     * Troca o deck carregado de cada assento por `{ id, name, owner }`: é o
+     * que a tela precisa para marcar "de Guilherme" quando o deck é emprestado.
+     * O dono vem numa consulta só com id e nome — carregar `deck.user` pela
+     * relação traria o avatar (data URL) de cada dono junto.
+     */
+    private async describeDecks(matches: Match[]): Promise<Match[]> {
+        const ids = [...new Set(
+            matches.flatMap(match => match.playersConnection.map(player => player.deck?.id).filter(Boolean))
+        )] as string[];
+
+        const owners = new Map<string, { id: number; name: string }>();
+        if (ids.length > 0) {
+            const rows = await AppDataSource.getRepository(Deck).createQueryBuilder("deck")
+                .innerJoin("deck.user", "owner")
+                .select("deck.id", "deckId")
+                .addSelect("owner.id", "ownerId")
+                .addSelect("owner.name", "ownerName")
+                .where("deck.id IN (:...ids)", { ids })
+                .getRawMany<{ deckId: string; ownerId: number; ownerName: string }>();
+            for (const row of rows) owners.set(row.deckId, { id: Number(row.ownerId), name: row.ownerName });
+        }
+
+        for (const match of matches) {
+            for (const player of match.playersConnection) {
+                const deck = player.deck;
+                const owner = deck ? owners.get(deck.id) : undefined;
+                const described: MatchDeckDto | null = deck && owner ? { id: deck.id, name: deck.name, owner } : null;
+                (player as unknown as { deck: MatchDeckDto | null }).deck = described;
+            }
+        }
+
+        return matches;
     }
 
     async getUserRecentDecks(userId: number, limit: number = 5) {
@@ -135,15 +180,64 @@ export class MatchService {
         // seria verdadeira num teste de truthiness.
         match.isFun = input.isFun === true;
 
-        match.playersConnection = input.players.map(p => {
+        const players = Array.isArray(input?.players) ? input.players : [];
+        const decks = await this.decksFor(players.map(p => p.deckId));
+
+        match.playersConnection = players.map(p => {
             const mp = new MatchPlayer();
             mp.user = { id: p.userId } as User;
-            mp.colors = p.colors;
-            mp.commander = p.commander;
+
+            if (p.deckId) {
+                // O deck pode ser de outra conta (emprestado): quem joga é o
+                // assento, o deck só empresta commander e cores ao retrato.
+                const deck = decks.get(p.deckId)!;
+                mp.deck = { id: deck.id } as Deck;
+                mp.commander = commanderSnapshot(deck);
+                mp.colors = toMatchColors(deck.colors);
+                return mp;
+            }
+
+            // Formato antigo (sem deck): o front anterior ainda manda assim
+            // durante o deploy.
+            const commander = String(p.commander ?? "").trim();
+            if (!commander) throw new Error("Escolha o deck de cada assento.");
+            mp.commander = commander.slice(0, 120);
+            mp.colors = String(p.colors ?? "").slice(0, 50);
             return mp;
         });
 
         return await this.matchRepository.save(match);
+    }
+
+    /**
+     * Os decks pedidos pelos assentos, conferidos antes de gravar: existem, o
+     * dono está ativo, e nenhum aparece duas vezes — um deck físico não joga
+     * em dois lugares da mesma mesa.
+     */
+    private async decksFor(requested: (string | undefined)[]): Promise<Map<string, Deck>> {
+        const ids = requested.filter((id): id is string => typeof id === "string" && id.length > 0);
+        if (ids.length === 0) return new Map();
+
+        if (ids.some(id => !UUID.test(id))) throw new Error("Um dos decks escolhidos é inválido.");
+        if (new Set(ids).size !== ids.length) {
+            throw new Error("O mesmo deck não pode estar em dois assentos.");
+        }
+
+        const decks = await AppDataSource.getRepository(Deck).createQueryBuilder("deck")
+            .innerJoin("deck.user", "owner")
+            .select(["deck.id", "deck.name", "deck.commanderName", "deck.colors"])
+            .addSelect(["owner.id", "owner.isActive"])
+            .where("deck.id IN (:...ids)", { ids })
+            .getMany();
+
+        const byId = new Map(decks.map(deck => [deck.id, deck]));
+        for (const id of ids) {
+            const deck = byId.get(id);
+            if (!deck) throw new Error("Um dos decks escolhidos não existe mais. Escolha de novo.");
+            if (!deck.user.isActive) throw new Error(`O deck ${deck.name} é de uma conta desativada.`);
+        }
+
+        return byId;
     }
 
     async finishMatch(matchId: number, input: FinishMatch) {
