@@ -2,6 +2,7 @@ import "reflect-metadata";
 import dotenv from 'dotenv';
 import { AppDataSource } from "./data-source.js";
 import app from './app.js';
+import { assertMailConfig } from './services/mail-service.js';
 
 dotenv.config();
 
@@ -13,6 +14,9 @@ async function startServer() {
         if (process.env.NODE_ENV === "production" && !process.env.JWT_SECRET) {
             throw new Error("JWT_SECRET não definido. Configure a variável de ambiente antes de subir em produção.");
         }
+
+        // Sem Brevo ninguém recebe PIN — nem conta nova, nem quem esqueceu.
+        assertMailConfig();
 
         // Postgres não tem "CREATE DATABASE IF NOT EXISTS": o banco precisa
         // existir antes. Localmente é `createdb mtg_db`; nos provedores

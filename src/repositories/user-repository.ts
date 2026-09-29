@@ -17,22 +17,10 @@ async function getAllUsers(): Promise<Pick<User, "id" | "name" | "avatar" | "isA
 async function getUserById(id: number): Promise<User | null> {
     return await repository.findOneBy({ id: id });
 }
-async function createUser(data: Partial<User>): Promise<User> {
-    const user = new User();
-    
-    user.name = data.name!;
-    user.email = data.email!;
-    user.isActive = data.isActive ?? true;
-    user.password = data.password!;
-   
-    return await repository.save(user);
-}
-
 /**
  * Atualiza o perfil do próprio usuário. Só nome, email e ícone entram: um
  * merge do body inteiro deixaria qualquer requisição mexer em isActive, id e
- * — pior — na senha, que o @BeforeInsert do modelo só faz hash na criação
- * (uma senha vinda por update seria gravada em texto puro).
+ * — pior — nos hashes de PIN, que só o auth-service grava.
  */
 async function updateProfile(id: number, data: ProfileUpdate): Promise<PublicUser | null> {
     const user = await repository.findOneBy({ id: id });
@@ -89,7 +77,6 @@ async function deleteUser(id: number): Promise<boolean> {
 export default {
     getAllUsers,
     getUserById,
-    createUser,
     updateProfile,
     deleteUser
 };

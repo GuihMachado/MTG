@@ -54,6 +54,13 @@ const COLUMNS = [
     { table: 'match_players', column: 'deck_id', file: '2026-09-28-deck-na-partida.sql' },
     { table: 'matches', column: 'tableState', file: '2026-09-28-mesa-salva.sql' },
     { table: 'matches', column: 'tableSavedAt', file: '2026-09-28-mesa-salva.sql' },
+    // Sem estas, ninguém entra: o login por PIN lê e grava todas.
+    { table: 'users', column: 'pinHash', file: '2026-09-29-login-por-pin.sql' },
+    { table: 'users', column: 'tempPinHash', file: '2026-09-29-login-por-pin.sql' },
+    { table: 'users', column: 'tempPinExpiresAt', file: '2026-09-29-login-por-pin.sql' },
+    { table: 'users', column: 'tempPinSentAt', file: '2026-09-29-login-por-pin.sql' },
+    { table: 'users', column: 'failedAttempts', file: '2026-09-29-login-por-pin.sql' },
+    { table: 'users', column: 'lockedUntil', file: '2026-09-29-login-por-pin.sql' },
     // Sem estas, a busca por efeito da coleção não acha nada — e nada avisa.
     { table: 'collection_entries', column: 'oracleText', file: '2026-08-26-busca-texto.sql' },
     { table: 'collection_entries', column: 'keywords', file: '2026-08-26-busca-texto.sql' },
@@ -107,6 +114,16 @@ const { rows: commander } = await client.query(
 const length = commander[0]?.len;
 if (length !== 120) missing.add('2026-08-24-colecao.sql');
 console.log(`${length === 120 ? '✔' : '✖'} match_players.commander varchar(${length ?? '?'})`);
+
+// O modelo não grava mais senha: com users.password ainda NOT NULL, todo
+// cadastro novo quebra no insert.
+const { rows: password } = await client.query(
+    `SELECT is_nullable FROM information_schema.columns
+      WHERE table_name = 'users' AND column_name = 'password'`,
+);
+const passwordOk = !password.length || password[0].is_nullable === 'YES';
+if (!passwordOk) missing.add('2026-09-29-login-por-pin.sql');
+console.log(`${passwordOk ? '✔' : '✖'} users.password ${password.length ? (passwordOk ? 'nula' : 'NOT NULL') : 'removida'}`);
 
 await client.end();
 

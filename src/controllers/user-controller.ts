@@ -22,15 +22,6 @@ async function getUser(req: Request, res: Response, next: NextFunction) {
     }
 }
 
-async function createUser(req: Request, res: Response, next: NextFunction) {
-    try {
-        const newUser = await userRepository.createUser(req.body);
-        res.status(201).json(newUser);
-    } catch (error) {
-        next(error);
-    }
-}
-
 /**
  * Perfil do próprio usuário. O id da rota tem de bater com o do token: sem
  * isso qualquer sessão válida editaria o perfil de qualquer jogador da mesa.
@@ -100,7 +91,6 @@ async function deleteUser(req: Request, res: Response, next: NextFunction) {
 export default {
     getUsers,
     getUser,
-    createUser,
     updateUser,
     deleteUser
 };

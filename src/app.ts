@@ -32,8 +32,9 @@ app.use(helmet());
 // corpo do PUT /users/:id (o controller ainda impõe o teto real de ~1 MB).
 app.use(express.json({ limit: '2mb' }));
 
-// Login e cadastro são as únicas rotas abertas — e as únicas que valem
-// força bruta, então só elas ganham limite de tentativas.
+// Login, cadastro e recuperação de PIN são as únicas rotas abertas — e as
+// que valem força bruta, então ganham limite por IP. O PIN ainda trava a conta
+// depois de 5 erros (auth-service), o que segura quem troca de IP.
 const authLimiter = rateLimit({
     windowMs: 15 * 60 * 1000,
     limit: 20,
@@ -42,7 +43,7 @@ const authLimiter = rateLimit({
     message: { message: "Muitas tentativas. Aguarde alguns minutos e tente de novo." }
 });
 
-// Só o login e o cadastro ficam abertos; o resto exige token válido.
+// Só /auth fica aberto; o resto exige token de sessão válido.
 app.use('/auth', authLimiter, authRouter);
 
 app.use('/users', authenticate, userRouter);

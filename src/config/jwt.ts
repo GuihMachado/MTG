@@ -1,5 +1,11 @@
 const FALLBACK_SECRET = "default_secret";
 
+/**
+ * Marca do token curto emitido no login com PIN temporário: ele só abre o
+ * POST /auth/set-pin, e o `authenticate` recusa em qualquer outra rota.
+ */
+export const SET_PIN_PURPOSE = "set-pin";
+
 let alreadyWarned = false;
 
 /**
