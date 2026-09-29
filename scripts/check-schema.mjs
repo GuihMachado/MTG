@@ -52,6 +52,14 @@ const COLUMNS = [
     { table: 'matches', column: 'isFun', file: '2026-08-24-schema-pendente.sql' },
     { table: 'users', column: 'avatar', file: '2026-08-24-schema-pendente.sql' },
     { table: 'match_players', column: 'deck_id', file: '2026-09-28-deck-na-partida.sql' },
+    { table: 'matches', column: 'tableState', file: '2026-09-28-mesa-salva.sql' },
+    { table: 'matches', column: 'tableSavedAt', file: '2026-09-28-mesa-salva.sql' },
+    // Sem estas, a busca por efeito da coleção não acha nada — e nada avisa.
+    { table: 'collection_entries', column: 'oracleText', file: '2026-08-26-busca-texto.sql' },
+    { table: 'collection_entries', column: 'keywords', file: '2026-08-26-busca-texto.sql' },
+    { table: 'collection_entries', column: 'imageUrl', file: '2026-08-26-carta-imagem.sql' },
+    { table: 'collection_entries', column: 'manaCost', file: '2026-08-26-carta-indicadores.sql' },
+    { table: 'collection_entries', column: 'rarity', file: '2026-08-26-carta-indicadores.sql' },
 ];
 
 await client.connect();

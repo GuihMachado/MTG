@@ -17,6 +17,23 @@ export interface CreateMatch {
 export interface FinishMatch {
     winnerId: number;
     matchTimeInMinutes: number;
+    /** A mesa no momento do encerramento — é a vida final do detalhe. */
+    table?: TableState;
+}
+
+/** Um assento como a mesa guarda: quem, onde, cor e os números do jogo. */
+export interface TableSeat {
+    userId: number;
+    seatColor: string;
+    life: number;
+    poison: number;
+    counters: Record<string, number>;
+}
+
+/** Os assentos em ordem de mesa (a ordem do array é a ordem dos lugares). */
+export interface TableState {
+    startingLife: number;
+    seats: TableSeat[];
 }
 
 /** O deck de um assento, na leitura da partida: diz de quem é para marcar o empréstimo. */

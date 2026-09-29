@@ -1,6 +1,6 @@
     import type { Request, Response, NextFunction } from 'express';
     import matchService from '../services/match-service.js';
-    import type { CreateMatch, FinishMatch } from '../interfaces/match-interface.js';
+    import type { CreateMatch, FinishMatch, TableState } from '../interfaces/match-interface.js';
 
     async function startMatch(req: Request, res: Response, next: NextFunction) {
         try {
@@ -17,6 +17,20 @@
             const data = req.body;
             await matchService.finishMatch(Number(req.params.id), data as FinishMatch);
             res.status(200).json({ message: "Partida finalizada com sucesso." });
+        } catch (error: any) {
+            res.status(400).json({ message: error.message });
+        }
+    }
+
+    /** Salva a mesa (vidas, veneno, contadores, assentos) para outro celular continuar. */
+    async function saveTable(req: Request, res: Response, next: NextFunction) {
+        try {
+            const matchId = Number(req.params.id);
+            if (!Number.isInteger(matchId)) {
+                res.status(400).json({ message: "Partida inválida." });
+                return;
+            }
+            res.json(await matchService.saveTable(matchId, req.body as TableState));
         } catch (error: any) {
             res.status(400).json({ message: error.message });
         }
@@ -108,6 +122,7 @@
     export default {
         startMatch,
         finishMatch,
+        saveTable,
         getMatches,
         getMatchById,
         getMatchesByUserId,

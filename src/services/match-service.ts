@@ -1,6 +1,6 @@
 import { In } from "typeorm";
 import { AppDataSource } from "../data-source.js";
-import type { CreateMatch, FinishMatch, MatchDeckDto } from "../interfaces/match-interface.js";
+import type { CreateMatch, FinishMatch, MatchDeckDto, TableState } from "../interfaces/match-interface.js";
 import { MatchPlayer } from "../models/match-player.js";
 import { Match } from "../models/match.js";
 import { User } from "../models/user.js";
@@ -261,8 +261,83 @@ export class MatchService {
         match.winner = { id: input.winnerId } as User;
         match.matchTime = Math.max(0, Math.round(Number(input.matchTimeInMinutes) || 0));
 
+        // A mesa do encerramento é opcional: o front antigo não manda, e uma
+        // mesa inválida não pode impedir ninguém de fechar a partida.
+        if (input.table) {
+            try {
+                match.tableState = this.sanitizeTable(input.table, match);
+                match.tableSavedAt = new Date();
+            } catch {
+                // Sem vida final no detalhe, e a partida fecha igual.
+            }
+        }
+
         return await this.matchRepository.save(match);
     }
+
+    /**
+     * Salva a mesa no servidor para outro celular continuar dela. Só partida
+     * aberta: depois de encerrada, a mesa gravada é a do encerramento.
+     */
+    async saveTable(matchId: number, input: TableState): Promise<{ savedAt: string }> {
+        const match = await this.matchRepository.findOne({
+            where: { id: matchId },
+            relations: ["playersConnection", "playersConnection.user", "winner"]
+        });
+
+        if (!match) throw new Error("Partida não encontrada.");
+        if (match.winner) throw new Error("Esta partida já foi encerrada.");
+
+        const savedAt = new Date();
+        await this.matchRepository.update(match.id, {
+            tableState: this.sanitizeTable(input, match),
+            tableSavedAt: savedAt,
+        });
+
+        return { savedAt: savedAt.toISOString() };
+    }
+
+    /**
+     * O corpo vem do celular, então é conferido campo a campo: só assentos de
+     * jogadores desta partida, cada um uma vez, números inteiros e cor de mana
+     * conhecida. O que sobra é descartado — o jsonb não vira depósito.
+     */
+    private sanitizeTable(input: TableState, match: Match): TableState {
+        const players = new Set(match.playersConnection.map(p => p.user.id));
+        const seats = Array.isArray(input?.seats) ? input.seats : [];
+        const seen = new Set<number>();
+        const int = (value: unknown, min: number) => Math.max(min, Math.trunc(Number(value) || 0));
+
+        const clean = seats.flatMap(seat => {
+            const userId = Number(seat?.userId);
+            if (!players.has(userId) || seen.has(userId)) return [];
+            seen.add(userId);
+
+            const counters: Record<string, number> = {};
+            for (const kind of COUNTER_KINDS) counters[kind] = int(seat.counters?.[kind], 0);
+
+            return [{
+                userId,
+                seatColor: SEAT_COLORS.has(seat.seatColor) ? seat.seatColor : 'C',
+                // Vida pode ficar negativa na mesa (dano além do que sobrou).
+                life: Math.max(-999, Math.min(9999, Math.trunc(Number(seat.life) || 0))),
+                poison: int(seat.poison, 0),
+                counters,
+            }];
+        });
+
+        if (clean.length !== players.size) {
+            throw new Error("A mesa enviada não bate com os jogadores da partida.");
+        }
+
+        const startingLife = int(input?.startingLife, 1);
+        return { startingLife: startingLife > 0 ? startingLife : 40, seats: clean };
+    }
 }
+
+/** As cores de assento da mesa (as cinco de mana e o incolor). */
+const SEAT_COLORS = new Set(['W', 'U', 'B', 'R', 'G', 'C']);
+/** Os contadores fixos da mesa; veneno tem campo próprio. */
+const COUNTER_KINDS = ['energy', 'experience', 'treasure', 'rad'] as const;
 
 export default new MatchService();

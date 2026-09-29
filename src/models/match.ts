@@ -10,6 +10,7 @@ import {
 } from "typeorm";
 import { MatchPlayer } from "./match-player.js";
 import { User } from "./user.js";
+import type { TableState } from "../interfaces/match-interface.js";
 
 @Entity("matches")
 export class Match {
@@ -37,6 +38,17 @@ export class Match {
     // em tabela que já tem dados.
     @Column({ type: "boolean", default: false })
     isFun: boolean;
+
+    /**
+     * Estado da mesa salvo no servidor (vidas, veneno, contadores, ordem e cor
+     * dos assentos) — é o que deixa outro celular continuar a partida. Fica
+     * gravado também no encerramento, e daí sai a vida final do detalhe.
+     */
+    @Column({ type: "jsonb", nullable: true })
+    tableState: TableState | null;
+
+    @Column({ type: "timestamptz", nullable: true })
+    tableSavedAt: Date | null;
 
     @BeforeInsert()
     validarJogadores() {

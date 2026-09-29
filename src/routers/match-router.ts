@@ -11,6 +11,7 @@ router.get('/user/:userId/recent-decks', matchController.getRecentDecks);
 router.get('/user/:userId/stats', matchController.getUserStats);
 router.post('/start', matchController.startMatch);
 router.patch('/finish/:id', matchController.finishMatch);
+router.put('/:id/table', matchController.saveTable);
 router.get('/:id', matchController.getMatchById);
 
 export default router;
