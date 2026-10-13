@@ -28,11 +28,15 @@ export interface TableSeat {
     life: number;
     poison: number;
     counters: Record<string, number>;
+    /** Dano de comandante recebido, por jogador de origem (id → total). Ausente em mesa antiga. */
+    commanderDamage?: Record<string, number>;
 }
 
 /** Os assentos em ordem de mesa (a ordem do array é a ordem dos lugares). */
 export interface TableState {
     startingLife: number;
+    /** Turno da mesa. Ausente em mesa antiga (vale 1). */
+    turn?: number;
     seats: TableSeat[];
 }
 

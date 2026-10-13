@@ -316,6 +316,17 @@ export class MatchService {
             const counters: Record<string, number> = {};
             for (const kind of COUNTER_KINDS) counters[kind] = int(seat.counters?.[kind], 0);
 
+            // Dano de comandante por fonte: a chave é o jogador cujo comandante
+            // bateu. Só outro jogador desta partida, e zero não ocupa espaço.
+            const commanderDamage: Record<string, number> = {};
+            for (const [source, value] of Object.entries(seat.commanderDamage ?? {})) {
+                const sourceId = Number(source);
+                const amount = Math.min(999, int(value, 0));
+                if (players.has(sourceId) && sourceId !== userId && amount > 0) {
+                    commanderDamage[String(sourceId)] = amount;
+                }
+            }
+
             return [{
                 userId,
                 seatColor: SEAT_COLORS.has(seat.seatColor) ? seat.seatColor : 'C',
@@ -323,6 +334,7 @@ export class MatchService {
                 life: Math.max(-999, Math.min(9999, Math.trunc(Number(seat.life) || 0))),
                 poison: int(seat.poison, 0),
                 counters,
+                commanderDamage,
             }];
         });
 
@@ -331,7 +343,12 @@ export class MatchService {
         }
 
         const startingLife = int(input?.startingLife, 1);
-        return { startingLife: startingLife > 0 ? startingLife : 40, seats: clean };
+        return {
+            startingLife: startingLife > 0 ? startingLife : 40,
+            // Turno da mesa (toque duplo na moeda); mesa antiga sem o campo é o 1º.
+            turn: Math.min(9999, int(input?.turn ?? 1, 1)),
+            seats: clean,
+        };
     }
 }
 
