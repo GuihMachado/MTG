@@ -1,7 +1,7 @@
 import { userRepository } from "../repositories/user-repository.js";
 import jwt from "jsonwebtoken";
 import type { Login, PinSetupRequired } from "../interfaces/login-interface.js";
-import { getJwtSecret, SET_PIN_PURPOSE } from "../config/jwt.js";
+import { getJwtSecret, SET_PIN_PURPOSE, signSessionToken } from "../config/jwt.js";
 import { sendPinEmail } from "./mail-service.js";
 import {
     generatePin,
@@ -34,7 +34,7 @@ function normalizeEmail(email: unknown): string {
 }
 
 function sessionToken(userId: number): string {
-    return jwt.sign({ id: userId }, getJwtSecret(), { expiresIn: "8h" });
+    return signSessionToken(userId);
 }
 
 /** Token curto que só abre o POST /auth/set-pin — o authenticate recusa. */

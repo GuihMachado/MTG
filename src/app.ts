@@ -11,6 +11,7 @@ import houseRulesRouter from './routers/house-rules-router.js';
 import collectionRouter from './routers/collection-router.js';
 import deckRouter from './routers/deck-router.js';
 import { authenticate } from './middlewares/auth-middleware.js';
+import { SESSION_TOKEN_HEADER } from './config/jwt.js';
 
 const app = express();
 
@@ -26,7 +27,12 @@ const allowedOrigins = (process.env.FRONTEND_URL ?? '')
     .filter(Boolean);
 
 app.use(morgan("tiny"));
-app.use(cors(allowedOrigins.length > 0 ? { origin: allowedOrigins } : {}));
+// O token renovado da sessão deslizante volta num cabeçalho próprio; sem o
+// exposedHeaders o navegador o esconde do front em chamada de outra origem.
+app.use(cors({
+    ...(allowedOrigins.length > 0 ? { origin: allowedOrigins } : {}),
+    exposedHeaders: [SESSION_TOKEN_HEADER],
+}));
 app.use(helmet());
 // O padrão do express.json é 100kb — o ícone de perfil vai como data URL no
 // corpo do PUT /users/:id (o controller ainda impõe o teto real de ~1 MB).

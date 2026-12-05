@@ -1,3 +1,5 @@
+import jwt from "jsonwebtoken";
+
 const FALLBACK_SECRET = "default_secret";
 
 /**
@@ -5,6 +7,16 @@ const FALLBACK_SECRET = "default_secret";
  * POST /auth/set-pin, e o `authenticate` recusa em qualquer outra rota.
  */
 export const SET_PIN_PURPOSE = "set-pin";
+
+/**
+ * Sessão deslizante: o token vale 30 dias e, enquanto a pessoa usa o app, a
+ * API devolve um token novo no cabeçalho `X-Session-Token` uma vez por dia
+ * (`authenticate`). Quem abre o app pelo menos uma vez por mês não cai nunca —
+ * o caso do PWA no celular, que com o token de 8h pedia login quase toda vez.
+ */
+export const SESSION_TTL = "30d";
+export const SESSION_RENEW_AFTER_SECONDS = 24 * 60 * 60;
+export const SESSION_TOKEN_HEADER = "X-Session-Token";
 
 let alreadyWarned = false;
 
@@ -32,4 +44,9 @@ export function getJwtSecret(): string {
     }
 
     return secret;
+}
+
+/** Token de sessão normal (sem `purpose`). */
+export function signSessionToken(userId: number): string {
+    return jwt.sign({ id: userId }, getJwtSecret(), { expiresIn: SESSION_TTL });
 }

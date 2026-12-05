@@ -1,6 +1,12 @@
 import type { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { getJwtSecret, SET_PIN_PURPOSE } from '../config/jwt.js';
+import {
+    getJwtSecret,
+    SESSION_RENEW_AFTER_SECONDS,
+    SESSION_TOKEN_HEADER,
+    SET_PIN_PURPOSE,
+    signSessionToken,
+} from '../config/jwt.js';
 
 export interface TokenPayload {
     id: number;
@@ -53,6 +59,15 @@ function guard(purpose: string | undefined) {
             }
 
             req.user = { id: payload.id };
+
+            // Sessão deslizante: token de sessão com mais de um dia ganha um
+            // substituto de 30 dias, que o front troca sem a pessoa perceber.
+            // O token curto de criar PIN nunca é renovado.
+            const issuedAt = typeof payload.iat === 'number' ? payload.iat : 0;
+            if (purpose === undefined && Date.now() / 1000 - issuedAt >= SESSION_RENEW_AFTER_SECONDS) {
+                res.setHeader(SESSION_TOKEN_HEADER, signSessionToken(payload.id));
+            }
+
             next();
         } catch (error) {
             const expired = error instanceof jwt.TokenExpiredError;
