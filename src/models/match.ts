@@ -6,13 +6,16 @@ import {
     ManyToOne,
     JoinColumn,
     BeforeInsert,
+    Index,
     type Relation
 } from "typeorm";
 import { MatchPlayer } from "./match-player.js";
 import { User } from "./user.js";
+import { Playgroup } from "./playgroup.js";
 import type { TableState } from "../interfaces/match-interface.js";
 
 @Entity("matches")
+@Index("idx_matches_playgroup", ["playgroup"])
 export class Match {
 
     @PrimaryGeneratedColumn()
@@ -26,6 +29,16 @@ export class Match {
     @ManyToOne(() => User, { nullable: true })
     @JoinColumn({ name: "winner_id" })
     winner: Relation<User>;
+
+    /**
+     * Playgroup em que a partida foi aberta — para sempre. Anulável: com a
+     * chave PLAYGROUPS_ENFORCED desligada a partida nasce sem playgroup, e a
+     * virada preenche as existentes. Quem garante o preenchimento com a chave
+     * ligada é o match-service.
+     */
+    @ManyToOne(() => Playgroup, { nullable: true, onDelete: "CASCADE" })
+    @JoinColumn({ name: "playgroup_id", foreignKeyConstraintName: "fk_matches_playgroup" })
+    playgroup: Relation<Playgroup> | null;
 
     @Column({ type: "timestamp", default: () => "CURRENT_TIMESTAMP" })
     matchDate: Date;

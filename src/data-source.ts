@@ -8,6 +8,8 @@ import { HouseRules } from "./models/house-rules.js";
 import { CollectionEntry } from "./models/collection-entry.js";
 import { Deck } from "./models/deck.js";
 import { DeckCard } from "./models/deck-card.js";
+import { Playgroup } from "./models/playgroup.js";
+import { PlaygroupMember } from "./models/playgroup-member.js";
 
 dotenv.config();
 
@@ -48,7 +50,9 @@ export const AppDataSource = new DataSource({
         HouseRules,
         CollectionEntry,
         Deck,
-        DeckCard
+        DeckCard,
+        Playgroup,
+        PlaygroupMember
     ],
     subscribers: [],
     migrations: [],

@@ -38,16 +38,28 @@ export function connectionFromArgs(args = process.argv.slice(2)) {
               ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
           };
 
-    /** Host sem usuário nem senha: confere o alvo sem vazar segredo. */
     function describeTarget() {
         if (local) return `${config.host}:${config.port}/${config.database} (local)`;
-        try {
-            const url = new URL(databaseUrl);
-            return `${url.hostname}${url.pathname} (remoto)`;
-        } catch {
-            return 'remoto';
-        }
+        return describeDatabaseUrl(databaseUrl);
     }
 
     return { client: new pg.Client(config), describeTarget, local };
+}
+
+/**
+ * Host e banco de uma URL de conexão, sem usuário nem senha — confere o alvo
+ * sem vazar segredo. URL fora do formato (ex.: duas URLs coladas uma na
+ * outra) não é ecoada: o pedaço de caminho pode carregar a senha.
+ */
+export function describeDatabaseUrl(databaseUrl) {
+    try {
+        const url = new URL(databaseUrl);
+        const malformed = !/^postgres(ql)?:$/.test(url.protocol)
+            || /[@:=/]/.test(url.pathname.slice(1))
+            || /[@=]/.test(url.hostname);
+        if (malformed) return 'remoto (URL fora do formato postgresql://usuário:senha@host/banco)';
+        return `${url.hostname}${url.pathname} (remoto)`;
+    } catch {
+        return 'remoto (URL fora do formato postgresql://usuário:senha@host/banco)';
+    }
 }

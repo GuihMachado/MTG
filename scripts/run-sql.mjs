@@ -16,6 +16,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import pg from 'pg';
 import dotenv from 'dotenv';
+import { describeDatabaseUrl } from './lib/connection.mjs';
 
 dotenv.config();
 
@@ -56,15 +57,9 @@ const config = local
           ssl: process.env.DB_SSL === 'false' ? false : { rejectUnauthorized: false },
       };
 
-/** Host sem usuário nem senha: serve para conferir o alvo sem vazar segredo. */
 function describeTarget() {
     if (local) return `${config.host}:${config.port}/${config.database} (local)`;
-    try {
-        const url = new URL(databaseUrl);
-        return `${url.hostname}${url.pathname} (remoto)`;
-    } catch {
-        return 'remoto';
-    }
+    return describeDatabaseUrl(databaseUrl);
 }
 
 const path = resolve(process.cwd(), file);
