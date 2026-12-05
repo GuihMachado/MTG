@@ -9,7 +9,8 @@
     "compile": "npx tsc",
     "start": "node ./dist/server.js",
     "db:sql": "node scripts/run-sql.mjs",
-    "db:check": "node scripts/check-schema.mjs"
+    "db:check": "node scripts/check-schema.mjs",
+    "test": "tsx --test --test-concurrency=1 \"test/**/*.test.ts\""
   },
   "keywords": [],
   "author": "",

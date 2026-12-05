@@ -1,5 +1,5 @@
 /**
- * Confere se o schema da coleção está no ar — para rodar depois do `db:sql`,
+ * Confere se o schema está no ar — para rodar depois do `db:sql`,
  * antes de subir a versão.
  *
  *   npm run db:check                (produção, via DATABASE_URL)
@@ -46,6 +46,9 @@ const TABLES = [
     { name: 'collection_entries', file: '2026-08-24-colecao.sql' },
     { name: 'decks', file: '2026-08-24-colecao.sql' },
     { name: 'deck_cards', file: '2026-08-24-colecao.sql' },
+    // Playgroups: a versão com as entidades novas lê estas tabelas em toda partida.
+    { name: 'playgroups', file: '2026-12-04-playgroups.sql' },
+    { name: 'playgroup_members', file: '2026-12-04-playgroups.sql' },
 ];
 
 const COLUMNS = [
@@ -67,6 +70,9 @@ const COLUMNS = [
     { table: 'collection_entries', column: 'imageUrl', file: '2026-08-26-carta-imagem.sql' },
     { table: 'collection_entries', column: 'manaCost', file: '2026-08-26-carta-indicadores.sql' },
     { table: 'collection_entries', column: 'rarity', file: '2026-08-26-carta-indicadores.sql' },
+    // Sem estas, toda leitura de partida quebra: a entidade seleciona playgroup_id.
+    { table: 'matches', column: 'playgroup_id', file: '2026-12-04-playgroups.sql' },
+    { table: 'house_rules', column: 'playgroup_id', file: '2026-12-04-playgroups.sql' },
 ];
 
 await client.connect();
