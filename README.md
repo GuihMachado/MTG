@@ -44,6 +44,7 @@ DATABASE_URL=postgresql://usuario:senha@host/banco?sslmode=require
 | `MAIL_FROM` | — | Remetente verificado no Brevo. **Obrigatório em produção** |
 | `MAIL_FROM_NAME` | `MTG Track` | Nome que aparece como remetente |
 | `FRONTEND_URL` | aberto | Origens do CORS (lista por vírgula); a primeira vira o link do email do PIN |
+| `PLAYGROUPS_ENFORCED` | `false` | Liga os playgroups: dado de jogo passa a ser isolado por grupo. Desligada, a API se comporta exatamente como antes da feature: `GET /playgroups` responde `{ enforced: false }` e as demais rotas de playgroup e convite, 404 `disabled`. Lida a cada requisição |
 
 ### Login por PIN
 
@@ -61,3 +62,89 @@ Não há senha: cada conta entra com email + PIN de 6 dígitos.
 > `synchronize` deixa o TypeORM ajustar o schema conforme as entidades. É prático
 > em desenvolvimento, mas pode alterar ou remover colunas — use
 > `DB_SYNCHRONIZE=false` e migrations quando o banco tiver dados reais.
+
+## Playgroups
+
+Um playgroup é o grupo com quem a pessoa joga. Com `PLAYGROUPS_ENFORCED=true`:
+
+- **Dado de jogo** (partidas, ranking, estatísticas, Regras da Casa, escolha de jogadores) pertence
+  a um playgroup e só é visível aos seus membros atuais. **Dado de cartas** (decks, coleção) pertence
+  à pessoa e não muda com o playgroup. Toda feature nova que crie dado precisa dizer de que lado fica.
+- O front manda o playgroup ativo no cabeçalho **`X-Playgroup-Id`**. As rotas de jogo
+  (`/match`, `/match/ranking`, `/users`, `/house-rules`, `/decks/table`…) recusam com:
+  - **403 `not-a-member`** — playgroup alheio ou inexistente (respondem igual);
+  - **409 `no-playgroup`** — a conta não está em nenhum playgroup.
+- Erros de playgroup têm status real e `{ code, message }` (nunca 401, que derruba a sessão no front).
+  Outros códigos: 403 `forbidden-role` e `owner-protected`, 400 `invalid-name`, `invalid-role`,
+  `invalid-target` e `name-mismatch`, 404 `member-not-found` e `invalid-invite`.
+- `GET /match/total` devolve o total geral da conta (`{ wins, total, winRate }`) somando os
+  playgroups atuais, sem adversários nem nomes de grupo.
+
+| Método | Rota | O que faz |
+| --- | --- | --- |
+| GET | `/playgroups` | `{ enforced, playgroups }` da conta (o front segue esse `enforced`) |
+| POST | `/playgroups` | Cria (nome de 3 a 40); quem cria vira dono |
+| GET | `/playgroups/:id` | Detalhe: papel de quem pede, link de convite, membros com `joinedAt` |
+| PATCH | `/playgroups/:id` | Renomeia (dono/admin) |
+| DELETE | `/playgroups/:id` | Apaga, com `{ confirmName }` igual ao nome (só o dono) |
+| POST | `/playgroups/:id/invite/renew` | Renova o link (o anterior para de valer) |
+| PATCH | `/playgroups/:id/members/:userId` | Promove/rebaixa (`{ role: admin \| member }`, só o dono) |
+| DELETE | `/playgroups/:id/members/:userId` | Remove membro (opcional `?renewInvite=true`) |
+| POST | `/playgroups/:id/leave` | Sai (o dono precisa transferir antes) |
+| POST | `/playgroups/:id/transfer` | Passa a posse (`{ userId }`); o dono vira admin |
+| GET | `/invites/:token` | Prévia do convite (aberta, com limite de taxa) |
+| POST | `/invites/:token/accept` | Entra no playgroup do convite |
+
+Papéis: **dono** (tudo, inclusive apagar e transferir), **admin** (renomear, renovar o link,
+remover membro comum), **membro** (ver, copiar o link, sair).
+
+## Testes
+
+`npm test` sobe a API de verdade numa porta livre contra um banco **próprio de teste**
+(`mtg_test`, ou `TEST_DB_NAME`), nunca o de desenvolvimento: cada arquivo zera o schema e o
+`synchronize` o remonta. Usa o Postgres local do `.env`; os arquivos rodam um de cada vez.
+
+## Scripts de banco
+
+O alvo é sempre explícito: `--local` usa as variáveis `DB_*` do `.env` (`DB_NAME` escolhe o banco);
+sem `--local` o script exige `DATABASE_URL` (produção).
+
+- `npm run db:sql -- db/<arquivo>.sql [--local]` — aplica um SQL de schema (aditivo e idempotente).
+- `npm run db:check -- [--local]` — confere se as tabelas e colunas esperadas existem.
+- `node scripts/snapshot-jogo.mjs [--local]` — **retrato** dos números do jogo (ranking, partidas,
+  estatísticas e decks recentes por conta, Regras da Casa) em JSON estável. Só lê.
+- `node scripts/virada-playgroups.mjs --owner-email=<email> [--local]` — **virada**: numa transação,
+  cria o playgroup Magicria com o dono indicado por email, vincula todas as contas e atribui a ele
+  todas as partidas e as Regras da Casa. Recusa se já houver playgroup ou se o email não existir.
+
+## Virada para playgroups (produção)
+
+Roteiro em PowerShell, na pasta `MTG`. `$env:DATABASE_URL` é a URL do banco de produção (Render);
+nada aqui roda com `--local`.
+
+1. **Schema** (aditivo; pode ir antes, com a chave desligada):
+   ```powershell
+   npm run db:sql -- db/2026-12-04-playgroups.sql
+   npm run db:check
+   ```
+2. **Retrato antes**, com a chave ainda desligada:
+   ```powershell
+   node scripts/snapshot-jogo.mjs > antes.json
+   ```
+3. **Virada**, com o email da conta que vai ser dona da Magicria:
+   ```powershell
+   node scripts/virada-playgroups.mjs --owner-email=<email-do-dono>
+   ```
+4. **Ligar a chave**: no Render, em *Environment*, criar `PLAYGROUPS_ENFORCED=true` e salvar
+   (o serviço reinicia). O front não tem chave própria: ele segue o `enforced` de `GET /playgroups`.
+5. **Retrato depois** e comparação — o diff tem de sair vazio:
+   ```powershell
+   node scripts/snapshot-jogo.mjs > depois.json
+   Compare-Object (Get-Content antes.json) (Get-Content depois.json)
+   ```
+6. **Conferir no app**: uma sessão já aberta recarrega e cai na Magicria com os mesmos números;
+   uma conta nova criada agora, sem convite, vê o estado vazio (e 409 `no-playgroup` nas rotas de jogo).
+
+**Rollback**: no Render, apagar `PLAYGROUPS_ENFORCED` (ou pôr `false`) e salvar. A API e o front
+voltam ao comportamento de antes na hora; nada é apagado — playgroups, vínculos e o `playgroup_id`
+das partidas ficam no banco, ignorados, e a virada não precisa ser refeita para religar.
