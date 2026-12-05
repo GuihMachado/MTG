@@ -1,18 +1,27 @@
 import type { Request, Response, NextFunction } from 'express';
 import userRepository from '../repositories/user-repository.js';
 import type { ProfileUpdate } from '../interfaces/profile-interface.js';
+import { isPlaygroupsEnforced } from '../config/playgroups.js';
 
 /** Data URL de imagem, com teto de tamanho: ~1 MB de base64. */
 const AVATAR_PATTERN = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
 const AVATAR_MAX_CHARS = 1_400_000;
 
 async function getUsers(req: Request, res: Response, next: NextFunction) {
-    const users = await userRepository.getAllUsers();
+    const users = await userRepository.getAllUsers(req.playgroup?.id);
     res.json(users);
 }
 
 async function getUser(req: Request, res: Response, next: NextFunction) {
     const id = Number(req.params.id);
+
+    // Com a chave ligada, só a própria conta ou quem divide playgroup — o
+    // resto responde como conta inexistente.
+    if (isPlaygroupsEnforced() && (!Number.isInteger(id) || !(await userRepository.sharesPlaygroup(req.user!.id, id)))) {
+        res.status(404).json({ message: "User not found" });
+        return;
+    }
+
     const user = await userRepository.getUserById(id);
     
     if (user) {

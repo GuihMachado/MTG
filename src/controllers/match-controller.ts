@@ -5,7 +5,7 @@
     async function startMatch(req: Request, res: Response, next: NextFunction) {
         try {
             const data = req.body;
-            const match = await matchService.startMatch(data as CreateMatch);
+            const match = await matchService.startMatch(data as CreateMatch, req.playgroup?.id);
             res.status(201).json({ matchId: match.id });
         } catch (error: any) {
             res.status(400).json({ message: error.message });
@@ -15,7 +15,7 @@
     async function finishMatch(req: Request, res: Response, next: NextFunction) {
         try {
             const data = req.body;
-            await matchService.finishMatch(Number(req.params.id), data as FinishMatch);
+            await matchService.finishMatch(Number(req.params.id), data as FinishMatch, req.user?.id);
             res.status(200).json({ message: "Partida finalizada com sucesso." });
         } catch (error: any) {
             res.status(400).json({ message: error.message });
@@ -30,7 +30,7 @@
                 res.status(400).json({ message: "Partida inválida." });
                 return;
             }
-            res.json(await matchService.saveTable(matchId, req.body as TableState));
+            res.json(await matchService.saveTable(matchId, req.body as TableState, req.user?.id));
         } catch (error: any) {
             res.status(400).json({ message: error.message });
         }
@@ -38,7 +38,7 @@
 
     async function getMatches(req: Request, res: Response, next: NextFunction) {
         try {
-            const matches = await matchService.getAllMatches();
+            const matches = await matchService.getAllMatches(req.playgroup?.id);
             res.json(matches);
         } catch (error: any) {
             res.status(404).json({ message: error.message });
@@ -48,7 +48,7 @@
     async function getMatchById(req: Request, res: Response, next: NextFunction) {
         try {
             const matchId = Number(req.params.id);
-            const match = await matchService.getMatch(matchId);
+            const match = await matchService.getMatch(matchId, req.user?.id);
             if (match) {
                 res.json(match);
             } else {
@@ -68,7 +68,7 @@
                 return;
             }
 
-            const matches = await matchService.getMatchesByUser(userId);
+            const matches = await matchService.getMatchesByUser(userId, req.playgroup?.id, req.user?.id);
             res.json(matches);
         } catch (error: any) {
             res.status(404).json({ message: error.message });
@@ -85,7 +85,7 @@
                 return;
             }
 
-            const recentDecks = await matchService.getUserRecentDecks(userId, limit);
+            const recentDecks = await matchService.getUserRecentDecks(userId, limit, req.playgroup?.id, req.user?.id);
             res.json(recentDecks);
         } catch (error: any) {
             res.status(404).json({ message: error.message });
@@ -101,7 +101,7 @@
                 return;
             }
 
-            const stats = await matchService.getUserStats(userId);
+            const stats = await matchService.getUserStats(userId, req.playgroup?.id, req.user?.id);
             res.json(stats);
         } catch (error: any) {
             res.status(500).json({ message: error.message });
@@ -112,14 +112,24 @@
         try {
             const limit = req.query.top ? Number(req.query.top) : 10;
 
-            const ranking = await matchService.getRanking(limit);
+            const ranking = await matchService.getRanking(limit, req.playgroup?.id);
             res.json(ranking);
         } catch (error: any) {
             res.status(500).json({ message: error.message });
         }
     }
 
+    /** Total geral do perfil: só { wins, total, winRate } da própria conta. */
+    async function getTotal(req: Request, res: Response, next: NextFunction) {
+        try {
+            res.json(await matchService.getTotal(req.user!.id));
+        } catch (error) {
+            next(error);
+        }
+    }
+
     export default {
+        getTotal,
         startMatch,
         finishMatch,
         saveTable,

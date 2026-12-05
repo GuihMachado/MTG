@@ -2,6 +2,7 @@ import { AppDataSource } from '../data-source.js';
 import { Deck } from '../models/deck.js';
 import { DeckCard } from '../models/deck-card.js';
 import { User } from '../models/user.js';
+import { PlaygroupMember } from '../models/playgroup-member.js';
 import scryfall from './scryfall-service.js';
 import {
     artOf,
@@ -247,12 +248,20 @@ async function insertDeck(userId: number, payload: DeckPayload): Promise<Deck> {
  * não na de quem está com o celular. É a única escrita numa conta alheia —
  * editar, pôr lista e apagar continuam só com o dono.
  */
-async function createDeckFor(ownerId: number, payload: DeckPayload): Promise<DeckOptionDto> {
+async function createDeckFor(ownerId: number, payload: DeckPayload, playgroupId?: string): Promise<DeckOptionDto> {
     const owner = await AppDataSource.getRepository(User).findOne({
         where: { id: ownerId, isActive: true },
         select: { id: true, name: true },
     });
     if (!owner) throw new Error("Esse jogador não existe ou está desativado.");
+
+    // Com playgroup, só se escreve na conta de quem senta nesta mesa.
+    if (playgroupId) {
+        const member = await AppDataSource.getRepository(PlaygroupMember).count({
+            where: { playgroup: { id: playgroupId }, user: { id: owner.id } },
+        });
+        if (!member) throw new Error("Esse jogador não está no playgroup.");
+    }
 
     const saved = await insertDeck(owner.id, payload);
     return toOption(saved, owner);
@@ -263,10 +272,15 @@ async function createDeckFor(ownerId: number, payload: DeckPayload): Promise<Dec
  * assento aceita deck emprestado. Vem junto o último deck que cada jogador
  * levou à mesa — é o que o assento pré-seleciona.
  */
-async function tableDecks(): Promise<TableDecksDto> {
-    const decks = await deckRepository()
+async function tableDecks(playgroupId?: string): Promise<TableDecksDto> {
+    const query = deckRepository()
         .createQueryBuilder('deck')
-        .innerJoin('deck.user', 'owner')
+        .innerJoin('deck.user', 'owner');
+    // Com playgroup: só decks de membros atuais dele (emprestado, mas da mesa).
+    if (playgroupId) {
+        query.innerJoin(PlaygroupMember, 'pm', 'pm.user_id = owner.id AND pm.playgroup_id = :playgroupId', { playgroupId });
+    }
+    const decks = await query
         .select(['deck.id', 'deck.name', 'deck.commanderName', 'deck.commanderArtUrl', 'deck.colors', 'deck.updatedAt'])
         .addSelect(['owner.id', 'owner.name'])
         .where('owner.isActive = true')
@@ -275,13 +289,23 @@ async function tableDecks(): Promise<TableDecksDto> {
 
     // DISTINCT ON fica com a primeira linha por jogador na ordem pedida: a
     // partida mais recente em que ele sentou com um deck vinculado.
-    const rows: { userId: number; deckId: string }[] = await AppDataSource.query(
-        `SELECT DISTINCT ON (mp.user_id) mp.user_id AS "userId", mp.deck_id AS "deckId"
-           FROM match_players mp
-           JOIN matches m ON m.id = mp.match_id
-          WHERE mp.deck_id IS NOT NULL
-          ORDER BY mp.user_id, m."matchDate" DESC, m.id DESC`,
-    );
+    // Com playgroup, o último deck vem só das partidas dele.
+    const rows: { userId: number; deckId: string }[] = playgroupId
+        ? await AppDataSource.query(
+            `SELECT DISTINCT ON (mp.user_id) mp.user_id AS "userId", mp.deck_id AS "deckId"
+               FROM match_players mp
+               JOIN matches m ON m.id = mp.match_id
+              WHERE mp.deck_id IS NOT NULL AND m.playgroup_id = $1
+              ORDER BY mp.user_id, m."matchDate" DESC, m.id DESC`,
+            [playgroupId],
+        )
+        : await AppDataSource.query(
+            `SELECT DISTINCT ON (mp.user_id) mp.user_id AS "userId", mp.deck_id AS "deckId"
+               FROM match_players mp
+               JOIN matches m ON m.id = mp.match_id
+              WHERE mp.deck_id IS NOT NULL
+              ORDER BY mp.user_id, m."matchDate" DESC, m.id DESC`,
+        );
 
     return {
         decks: decks.map(deck => toOption(deck, deck.user)),

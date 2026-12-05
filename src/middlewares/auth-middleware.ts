@@ -16,6 +16,8 @@ declare global {
     namespace Express {
         interface Request {
             user?: TokenPayload;
+            /** Playgroup ativo, posto pelo requirePlaygroup só com a chave ligada. */
+            playgroup?: { id: string; role: 'owner' | 'admin' | 'member' };
         }
     }
 }

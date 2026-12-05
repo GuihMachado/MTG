@@ -80,19 +80,39 @@ const DEFAULT_SECTIONS: RuleSection[] = [
 export class HouseRulesService {
     private houseRulesRepository = AppDataSource.getRepository(HouseRules);
 
-    async getRules() {
-        const existing = await this.houseRulesRepository.find({ take: 1 });
+    /**
+     * Com playgroup: o documento dele. Sem (chave desligada): o documento de
+     * sempre, a linha de menor id. Nos dois casos, a primeira leitura cria o
+     * documento padrão (seed preguiçoso, sem script nem hook de boot).
+     */
+    async getRules(playgroupId?: string) {
+        if (playgroupId) {
+            const own = await this.houseRulesRepository.findOne({ where: { playgroup: { id: playgroupId } } });
+            if (own) return own;
+            const fresh = this.applyDefault(new HouseRules());
+            fresh.playgroup = { id: playgroupId } as HouseRules["playgroup"];
+            try {
+                await this.houseRulesRepository.save(fresh);
+                return (await this.houseRulesRepository.findOne({ where: { id: fresh.id } }))!;
+            } catch (error) {
+                // Duas primeiras leituras ao mesmo tempo: a outra criou antes
+                // (uq_house_rules_playgroup). Vale a dela.
+                const created = await this.houseRulesRepository.findOne({ where: { playgroup: { id: playgroupId } } });
+                if (created) return created;
+                throw error;
+            }
+        }
+
+        const existing = await this.houseRulesRepository.find({ order: { id: "ASC" }, take: 1 });
         if (existing.length > 0) return existing[0]!;
 
-        // Seed preguiçoso: a primeira leitura cria o documento padrão,
-        // sem script de seed nem hook de boot.
         return await this.houseRulesRepository.save(this.applyDefault(new HouseRules()));
     }
 
-    async updateRules(data: UpdateHouseRules) {
+    async updateRules(data: UpdateHouseRules, playgroupId?: string) {
         this.validate(data);
 
-        const rules = await this.getRules();
+        const rules = await this.getRules(playgroupId);
         rules.title = data.title.trim();
         rules.subtitle = (data.subtitle ?? "").trim();
         rules.sections = data.sections;
@@ -102,8 +122,8 @@ export class HouseRulesService {
         return await this.houseRulesRepository.save(rules);
     }
 
-    async resetRules() {
-        const rules = await this.getRules();
+    async resetRules(playgroupId?: string) {
+        const rules = await this.getRules(playgroupId);
         return await this.houseRulesRepository.save(this.applyDefault(rules));
     }
 

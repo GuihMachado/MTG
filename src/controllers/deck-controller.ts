@@ -36,7 +36,7 @@ async function listDecks(req: Request, res: Response, next: NextFunction) {
 async function tableDecks(req: Request, res: Response, next: NextFunction) {
     try {
         currentUser(req);
-        res.json(await deckService.tableDecks());
+        res.json(await deckService.tableDecks(req.playgroup?.id));
     } catch (error) {
         next(error);
     }
@@ -76,7 +76,7 @@ async function createDeckFor(req: Request, res: Response, next: NextFunction) {
             return;
         }
 
-        res.status(201).json(await deckService.createDeckFor(ownerId, deckPayload(req.body)));
+        res.status(201).json(await deckService.createDeckFor(ownerId, deckPayload(req.body), req.playgroup?.id));
     } catch (error) {
         next(error);
     }

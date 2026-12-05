@@ -5,7 +5,9 @@ import { MatchPlayer } from "../models/match-player.js";
 import { Match } from "../models/match.js";
 import { User } from "../models/user.js";
 import { Deck } from "../models/deck.js";
+import { PlaygroupMember } from "../models/playgroup-member.js";
 import { commanderSnapshot, toMatchColors } from "./deck-service.js";
+import { isPlaygroupsEnforced } from "../config/playgroups.js";
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -19,17 +21,51 @@ function buildCommanderImageUrl(commander?: string | null) {
     return `${SCRYFALL_IMAGE_API}?format=image&version=art_crop&fuzzy=${encodeURIComponent(commander)}`;
 }
 
+/**
+ * Playgroups: os métodos de lista recebem `playgroupId` (o playgroup ativo,
+ * posto pelo requirePlaygroup). Ausente — chave desligada — o caminho é
+ * exatamente o de antes da feature. As rotas por id recebem quem chama e,
+ * com a chave ligada, conferem a filiação no playgroup da própria partida:
+ * fora dele, a resposta é a de partida inexistente.
+ */
 export class MatchService {
     private matchRepository = AppDataSource.getRepository(Match);
 
-    async getAllMatches() {
+    async getAllMatches(playgroupId?: string) {
         const matches = await this.matchRepository.find({
+            ...(playgroupId ? { where: { playgroup: { id: playgroupId } } } : {}),
             relations: MATCH_RELATIONS
         });
         return this.describeDecks(matches);
     }
 
-    async getMatch(matchId: number) {
+    /**
+     * Com a chave ligada, a partida só existe para membros atuais do playgroup
+     * dela. Partida sem playgroup (só antes da virada) não é de ninguém.
+     */
+    private async canSee(matchId: number, viewerId?: number): Promise<boolean> {
+        if (!isPlaygroupsEnforced()) return true;
+        if (viewerId === undefined || !Number.isInteger(matchId)) return false;
+        const [row]: { ok: number }[] = await AppDataSource.query(
+            `SELECT 1 AS ok FROM matches m
+               JOIN playgroup_members pm ON pm.playgroup_id = m.playgroup_id AND pm.user_id = $2
+              WHERE m.id = $1`,
+            [matchId, viewerId],
+        );
+        return !!row;
+    }
+
+    /** A conta é a própria ou membro atual do playgroup — senão, é como se não existisse. */
+    private async isVisibleUser(userId: number, playgroupId: string, viewerId?: number): Promise<boolean> {
+        if (userId === viewerId) return true;
+        const count = await AppDataSource.getRepository(PlaygroupMember).count({
+            where: { playgroup: { id: playgroupId }, user: { id: userId } },
+        });
+        return count > 0;
+    }
+
+    async getMatch(matchId: number, viewerId?: number) {
+        if (!(await this.canSee(matchId, viewerId))) return null;
         const match = await this.matchRepository.findOne({
             where: { id: matchId },
             relations: MATCH_RELATIONS
@@ -39,13 +75,17 @@ export class MatchService {
         return described;
     }
 
-    async getMatchesByUser(userId: number) {
+    async getMatchesByUser(userId: number, playgroupId?: string, viewerId?: number) {
+        if (playgroupId && !(await this.isVisibleUser(userId, playgroupId, viewerId))) return [];
+
         // Filtrar direto por playersConnection.user.id também filtraria a relação
         // carregada (cada partida viria só com o próprio usuário). Por isso a busca
         // é em duas etapas: primeiro os ids, depois as partidas completas.
-        const rows = await this.matchRepository.createQueryBuilder("match")
+        const query = this.matchRepository.createQueryBuilder("match")
             .innerJoin("match.playersConnection", "mp")
-            .where("mp.user_id = :userId", { userId })
+            .where("mp.user_id = :userId", { userId });
+        if (playgroupId) query.andWhere("match.playgroup_id = :playgroupId", { playgroupId });
+        const rows = await query
             .select("match.id", "id")
             .getRawMany();
 
@@ -94,8 +134,8 @@ export class MatchService {
         return matches;
     }
 
-    async getUserRecentDecks(userId: number, limit: number = 5) {
-        const matches = await this.getMatchesByUser(userId);
+    async getUserRecentDecks(userId: number, limit: number = 5, playgroupId?: string, viewerId?: number) {
+        const matches = await this.getMatchesByUser(userId, playgroupId, viewerId);
 
         const decks: { commander: string; imageCard: string | null; colors: string }[] = [];
         const seen = new Set<string>();
@@ -121,13 +161,21 @@ export class MatchService {
         return decks;
     }
 
-    async getRanking(limit: number = 10) {
-        const rows = await AppDataSource.getRepository(User).createQueryBuilder("user")
+    async getRanking(limit: number = 10, playgroupId?: string) {
+        const query = AppDataSource.getRepository(User).createQueryBuilder("user");
+        // Com playgroup, o ranking parte dos membros ATUAIS: quem saiu some
+        // dele, mas as partidas dele seguem contando para os outros.
+        if (playgroupId) {
+            query.innerJoin(PlaygroupMember, "pm", "pm.user_id = user.id AND pm.playgroup_id = :playgroupId", { playgroupId });
+        }
+        const rows = await query
             .leftJoin("user.matchesConnection", "mp")
             // O filtro fica no ON, não no WHERE: no WHERE, jogador sem nenhuma
             // partida sairia do ranking em vez de aparecer com zero. Vale para
             // wins e totalMatches ao mesmo tempo, senão o winRate distorce.
-            .leftJoin("mp.match", "match", "match.winner_id IS NOT NULL AND match.\"isFun\" = false")
+            .leftJoin("mp.match", "match", playgroupId
+                ? "match.winner_id IS NOT NULL AND match.\"isFun\" = false AND match.playgroup_id = :playgroupId"
+                : "match.winner_id IS NOT NULL AND match.\"isFun\" = false")
             .select("user.id", "userId")
             .addSelect("user.name", "userName")
             .addSelect("COUNT(DISTINCT match.id) FILTER (WHERE match.winner_id = user.id)", "wins")
@@ -153,12 +201,17 @@ export class MatchService {
         });
     }
 
-    async getUserStats(userId: number) {
+    async getUserStats(userId: number, playgroupId?: string, viewerId?: number) {
+        if (playgroupId && !(await this.isVisibleUser(userId, playgroupId, viewerId))) {
+            return { wins: 0, losses: 0, total: 0, winRate: 0 };
+        }
         // Só partidas finalizadas contam: uma partida em andamento não é derrota.
-        const raw = await this.matchRepository.createQueryBuilder("match")
+        const query = this.matchRepository.createQueryBuilder("match")
             .innerJoin("match.playersConnection", "mp")
             .where("mp.user_id = :userId", { userId })
-            .andWhere("match.winner_id IS NOT NULL")
+            .andWhere("match.winner_id IS NOT NULL");
+        if (playgroupId) query.andWhere("match.playgroup_id = :playgroupId", { playgroupId });
+        const raw = await query
             .select("COUNT(DISTINCT match.id)", "total")
             .addSelect("COUNT(DISTINCT match.id) FILTER (WHERE match.winner_id = :userId)", "wins")
             .getRawOne();
@@ -173,7 +226,28 @@ export class MatchService {
         };
     }
 
-    async startMatch(input: CreateMatch) {
+    /**
+     * Total geral do perfil (RF-010): a única soma entre playgroups. Regras do
+     * ranking — finalizada e não-4Fun — sobre os playgroups de que a conta é
+     * membro HOJE. Só três números: nada de adversário, partida ou playgroup.
+     */
+    async getTotal(userId: number) {
+        const enforced = isPlaygroupsEnforced();
+        const [raw]: { total: string; wins: string }[] = await AppDataSource.query(
+            `SELECT COUNT(DISTINCT m.id) AS total,
+                    COUNT(DISTINCT m.id) FILTER (WHERE m.winner_id = $1) AS wins
+               FROM matches m
+               JOIN match_players mp ON mp.match_id = m.id AND mp.user_id = $1
+              WHERE m.winner_id IS NOT NULL AND m."isFun" = false
+                ${enforced ? 'AND m.playgroup_id IN (SELECT playgroup_id FROM playgroup_members WHERE user_id = $1)' : ''}`,
+            [userId],
+        );
+        const total = Number(raw?.total ?? 0);
+        const wins = Number(raw?.wins ?? 0);
+        return { wins, total, winRate: total > 0 ? Math.round((wins / total) * 100) : 0 };
+    }
+
+    async startMatch(input: CreateMatch, playgroupId?: string) {
         const match = new Match();
 
         // Comparação estrita: o controller não valida o body, e a string "false"
@@ -181,7 +255,15 @@ export class MatchService {
         match.isFun = input.isFun === true;
 
         const players = Array.isArray(input?.players) ? input.players : [];
-        const decks = await this.decksFor(players.map(p => p.deckId));
+
+        // A partida pertence para sempre ao playgroup ativo na abertura, e só
+        // membros atuais sentam à mesa.
+        if (playgroupId) {
+            match.playgroup = { id: playgroupId } as Match["playgroup"];
+            await this.assertMembers(players.map(p => Number(p.userId)), playgroupId);
+        }
+
+        const decks = await this.decksFor(players.map(p => p.deckId), playgroupId);
 
         match.playersConnection = players.map(p => {
             const mp = new MatchPlayer();
@@ -214,7 +296,21 @@ export class MatchService {
      * dono está ativo, e nenhum aparece duas vezes — um deck físico não joga
      * em dois lugares da mesma mesa.
      */
-    private async decksFor(requested: (string | undefined)[]): Promise<Map<string, Deck>> {
+    private async assertMembers(userIds: number[], playgroupId: string) {
+        const ids = [...new Set(userIds)];
+        if (ids.length === 0) return;
+        if (ids.some(id => !Number.isInteger(id))) {
+            throw new Error("Todos os jogadores precisam ser membros do playgroup.");
+        }
+        const count = await AppDataSource.getRepository(PlaygroupMember).count({
+            where: { playgroup: { id: playgroupId }, user: { id: In(ids) } },
+        });
+        if (count !== ids.length) {
+            throw new Error("Todos os jogadores precisam ser membros do playgroup.");
+        }
+    }
+
+    private async decksFor(requested: (string | undefined)[], playgroupId?: string): Promise<Map<string, Deck>> {
         const ids = requested.filter((id): id is string => typeof id === "string" && id.length > 0);
         if (ids.length === 0) return new Map();
 
@@ -237,10 +333,23 @@ export class MatchService {
             if (!deck.user.isActive) throw new Error(`O deck ${deck.name} é de uma conta desativada.`);
         }
 
+        // O deck pode ser emprestado, mas só de quem está no playgroup.
+        if (playgroupId) {
+            const owners = [...new Set(decks.map(deck => deck.user.id))];
+            const count = await AppDataSource.getRepository(PlaygroupMember).count({
+                where: { playgroup: { id: playgroupId }, user: { id: In(owners) } },
+            });
+            if (count !== owners.length) {
+                throw new Error("Um dos decks escolhidos é de quem não está no playgroup.");
+            }
+        }
+
         return byId;
     }
 
-    async finishMatch(matchId: number, input: FinishMatch) {
+    async finishMatch(matchId: number, input: FinishMatch, viewerId?: number) {
+        // Fora do playgroup da partida, a resposta é a de partida inexistente.
+        if (!(await this.canSee(matchId, viewerId))) throw new Error("Partida não encontrada.");
         const match = await this.matchRepository.findOne({
             where: { id: matchId },
             relations: ["playersConnection", "playersConnection.user", "winner"]
@@ -279,7 +388,8 @@ export class MatchService {
      * Salva a mesa no servidor para outro celular continuar dela. Só partida
      * aberta: depois de encerrada, a mesa gravada é a do encerramento.
      */
-    async saveTable(matchId: number, input: TableState): Promise<{ savedAt: string }> {
+    async saveTable(matchId: number, input: TableState, viewerId?: number): Promise<{ savedAt: string }> {
+        if (!(await this.canSee(matchId, viewerId))) throw new Error("Partida não encontrada.");
         const match = await this.matchRepository.findOne({
             where: { id: matchId },
             relations: ["playersConnection", "playersConnection.user", "winner"]
