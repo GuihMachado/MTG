@@ -38,7 +38,8 @@ test("C3.1 criar devolve o playgroup com quem criou como dono e o link de convit
     const detail = await api.request("GET", `/playgroups/${created.body.id}`, { token: ana.token });
     assert.equal(detail.status, 200, JSON.stringify(detail.body));
     assert.equal(detail.body.inviteToken, created.body.inviteToken);
-    assert.deepEqual(detail.body.members, [{ id: ana.id, name: "Ana", avatar: null, role: "owner" }]);
+    assert.equal(typeof detail.body.members[0].joinedAt, "string");
+    assert.deepEqual(detail.body.members.map(({ joinedAt, ...rest }: { joinedAt: string }) => rest), [{ id: ana.id, name: "Ana", avatar: null, role: "owner" }]);
     console.log("C3.1 POST /playgroups →", created.status, JSON.stringify({ ...created.body, inviteToken: "<32 chars>" }));
     console.log("C3.1 GET /playgroups/:id membros →", JSON.stringify(detail.body.members));
 });

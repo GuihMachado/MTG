@@ -26,7 +26,7 @@ export interface PlaygroupDetail {
     name: string;
     role: PlaygroupRole;
     inviteToken: string;
-    members: { id: number; name: string; avatar: string | null; role: PlaygroupRole }[];
+    members: { id: number; name: string; avatar: string | null; role: PlaygroupRole; joinedAt: Date }[];
 }
 
 /** Token do link de convite: 24 bytes aleatórios em base64url (32 caracteres). */
@@ -135,6 +135,8 @@ async function detail(userId: number, playgroupId: unknown): Promise<PlaygroupDe
             name: m.user.name,
             avatar: m.user.avatar,
             role: m.role,
+            // "Desde mar 2026" na tela de gestão.
+            joinedAt: m.joinedAt,
         })),
     };
 }
