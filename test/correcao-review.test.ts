@@ -49,18 +49,24 @@ async function addMember(playgroupId: string, userId: number, role: "admin" | "m
     await api.query(`INSERT INTO playgroup_members (playgroup_id, user_id, role) VALUES ($1, $2, $3)`, [playgroupId, userId, role]);
 }
 
-/** Abre uma transação à parte que trava a linha do playgroup e devolve quem a encerra. */
-async function lockPlaygroup(playgroupId: string, work: string, params: unknown[]) {
+type Work = [sql: string, params: unknown[]];
+
+/** Abre uma transação à parte, roda os comandos sem commit e devolve quem a encerra. */
+async function holdTransaction(...works: Work[]) {
     const { AppDataSource } = await import("../src/data-source.js");
     const runner = AppDataSource.createQueryRunner();
     await runner.connect();
     await runner.startTransaction();
-    await runner.query(`SELECT id FROM playgroups WHERE id = $1 FOR UPDATE`, [playgroupId]);
-    await runner.query(work, params);
+    for (const [sql, params] of works) await runner.query(sql, params);
     return async () => {
         await runner.commitTransaction();
         await runner.release();
     };
+}
+
+/** Como o withLockedPlaygroup: trava a linha do playgroup antes dos comandos. */
+function lockPlaygroup(playgroupId: string, ...works: Work[]) {
+    return holdTransaction([`SELECT id FROM playgroups WHERE id = $1 FOR UPDATE`, [playgroupId]], ...works);
 }
 
 const sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
@@ -157,7 +163,7 @@ test("RV1.3 admin rebaixado enquanto renomeia: o rename espera o lock e é recus
 
     // Outra transação (como o setRole) trava o playgroup e rebaixa o admin.
     const commit = await lockPlaygroup(pg.id,
-        `UPDATE playgroup_members SET role = 'member' WHERE playgroup_id = $1 AND user_id = $2`, [pg.id, admin.id]);
+        [`UPDATE playgroup_members SET role = 'member' WHERE playgroup_id = $1 AND user_id = $2`, [pg.id, admin.id]]);
     const pending = call(admin, "PATCH", `/playgroups/${pg.id}`, { name: "Nome Novo" });
     await sleep(300);
     await commit();
@@ -175,7 +181,7 @@ test("RV1.6 aceitar convite enquanto o playgroup é apagado responde 404 invalid
     const visita = await newAccount("Visita");
     const pg = await createPlaygroup(dono, "Some Já");
 
-    const commit = await lockPlaygroup(pg.id, `DELETE FROM playgroups WHERE id = $1`, [pg.id]);
+    const commit = await lockPlaygroup(pg.id, [`DELETE FROM playgroups WHERE id = $1`, [pg.id]]);
     const pending = call(visita, "POST", `/invites/${pg.inviteToken}/accept`);
     await sleep(300);
     await commit();
@@ -190,4 +196,103 @@ test("RV1.6 aceitar convite enquanto o playgroup é apagado responde 404 invalid
     const ok = await call(visita, "POST", `/invites/${outro.inviteToken}/accept`);
     assert.equal(ok.status, 200, JSON.stringify(ok.body));
     assert.equal(ok.body.alreadyMember, false);
+});
+
+async function ownersOf(playgroupId: string): Promise<number[]> {
+    const rows = await api.query(`SELECT user_id FROM playgroup_members WHERE playgroup_id = $1 AND role = 'owner'`, [playgroupId]);
+    return rows.map(r => Number(r.user_id));
+}
+
+test("RV2.1 transferência começa primeiro: quem recebe a posse e apaga a conta na mesma hora é recusado", async () => {
+    const dono = await newAccount("Dono T1");
+    const alvo = await newAccount("Alvo T1");
+    const pg = await createPlaygroup(dono, "Corrida A");
+    await addMember(pg.id, alvo.id, "member");
+
+    // A transferência (mesma sequência do transferOwnership) segura o lock do playgroup.
+    const commit = await lockPlaygroup(pg.id,
+        [`UPDATE playgroup_members SET role = 'admin' WHERE playgroup_id = $1 AND user_id = $2`, [pg.id, dono.id]],
+        [`UPDATE playgroup_members SET role = 'owner' WHERE playgroup_id = $1 AND user_id = $2`, [pg.id, alvo.id]]);
+    const pending = call(alvo, "DELETE", `/users/${alvo.id}`);
+    await sleep(300);
+    await commit();
+    const res = await pending;
+
+    const owners = await ownersOf(pg.id);
+    console.log("RV2.1 ordem A (transferir, depois apagar) →", res.status, res.body?.code ?? "", "| donos:", owners.length);
+    assert.equal(res.status, 409, JSON.stringify(res.body));
+    assert.equal(res.body.code, "owner-must-transfer");
+    assert.deepEqual(owners, [alvo.id]);
+});
+
+test("RV2.1 remoção começa primeiro: a transferência para a conta que some volta inteira com 404", async () => {
+    const dono = await newAccount("Dono T2");
+    const alvo = await newAccount("Alvo T2");
+    const pg = await createPlaygroup(dono, "Corrida B");
+    await addMember(pg.id, alvo.id, "member");
+
+    // A remoção da conta segura o vínculo do alvo (cascade) sem commit.
+    const commit = await holdTransaction([`DELETE FROM users WHERE id = $1`, [alvo.id]]);
+    const pending = call(dono, "POST", `/playgroups/${pg.id}/transfer`, { userId: alvo.id });
+    await sleep(300);
+    await commit();
+    const res = await pending;
+
+    const owners = await ownersOf(pg.id);
+    console.log("RV2.1 ordem B (apagar, depois transferir) →", res.status, res.body?.code ?? "", "| donos:", owners.length);
+    assert.equal(res.status, 404, JSON.stringify(res.body));
+    assert.equal(res.body.code, "member-not-found");
+    assert.deepEqual(owners, [dono.id]);
+});
+
+test("RV2.2 reconciliação só leva à Magicria partidas cujos jogadores são todos da Magicria", async () => {
+    const [mag] = await api.query(
+        `SELECT p.id, u.id AS owner_id, u.email FROM playgroups p
+           JOIN playgroup_members pm ON pm.playgroup_id = p.id AND pm.role = 'owner'
+           JOIN users u ON u.id = pm.user_id
+          WHERE p.name = 'Magicria'`);
+    const donoMag = { id: Number(mag.owner_id), email: mag.email, token: api.tokenFor(Number(mag.owner_id)) } as Account;
+    const parceiro = await newAccount("Parceiro Mag");
+    await addMember(mag.id, parceiro.id, "member");
+    const q1 = await newAccount("Quinta 1");
+    const q2 = await newAccount("Quinta 2");
+    const quinta = await createPlaygroup(q1, "Quinta");
+    await addMember(quinta.id, q2.id, "member");
+
+    // Rollback: chave desligada, as duas mesas nascem sem playgroup.
+    process.env.PLAYGROUPS_ENFORCED = "false";
+    const startOf = async (who: Account, a: Account, b: Account) => {
+        const res = await call(who, "POST", "/match/start", {
+            players: [{ userId: a.id, commander: "A" }, { userId: b.id, commander: "B" }],
+        });
+        assert.equal(res.status, 201, JSON.stringify(res.body));
+        await call(who, "PATCH", `/match/finish/${res.body.matchId}`, { winnerId: b.id, matchTimeInMinutes: 15 });
+        return res.body.matchId as number;
+    };
+    const daMagicria = await startOf(donoMag, donoMag, parceiro);
+    const daQuinta = await startOf(q1, q1, q2);
+
+    process.env.PLAYGROUPS_ENFORCED = "true";
+    const out = virada("--reconcile", `--owner-email=${mag.email}`);
+    console.log("RV2.2 reconciliação →", out.trim().replace(/\n\s*/g, " | "));
+    assert.match(out, /partidas sem playgroup atribuídas: 1/);
+    assert.match(out, /1 partidas ambíguas não atribuídas/);
+    assert.ok(out.includes(`#${daQuinta} `), "a partida da Quinta aparece na lista de ambíguas");
+
+    const rows = await api.query(`SELECT id, playgroup_id FROM matches WHERE id = ANY($1)`, [[daMagicria, daQuinta]]);
+    const pgOf = Object.fromEntries(rows.map(r => [Number(r.id), r.playgroup_id]));
+    assert.equal(pgOf[daMagicria], mag.id);
+    assert.equal(pgOf[daQuinta], null);
+
+    const list = await call(donoMag, "GET", "/match", undefined, mag.id);
+    const ids = list.body.map((m: { id: number }) => m.id);
+    assert.equal(ids.includes(daMagicria), true);
+    assert.equal(ids.includes(daQuinta), false);
+    const ranking = await call(donoMag, "GET", "/match/ranking", undefined, mag.id);
+    assert.equal(ranking.body.some((r: { userId: number }) => r.userId === q2.id), false, JSON.stringify(ranking.body));
+
+    // Idempotente: rodar de novo não atribui nada e lista a mesma ambígua.
+    const again = virada("--reconcile", `--owner-email=${mag.email}`);
+    assert.match(again, /partidas sem playgroup atribuídas: 0/);
+    assert.match(again, /1 partidas ambíguas não atribuídas/);
 });

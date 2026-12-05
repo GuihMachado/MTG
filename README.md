@@ -145,6 +145,12 @@ nada aqui roda com `--local`.
    node scripts/virada-playgroups.mjs --reconcile --owner-email=<email-do-dono>
    ```
    (`--with-accounts` também vincula à Magicria as contas criadas nessa janela; ver H.3.)
+   Só vão para a Magicria as partidas em que **todos** os jogadores são membros dela. As outras
+   (jogadores de outro playgroup, ou misturados) continuam sem playgroup e saem listadas como
+   "N partidas ambíguas não atribuídas", com id, data e jogadores. Elas ficam fora de todo
+   histórico e ranking até alguém decidir a quem pertencem e rodar à mão
+   `UPDATE matches SET playgroup_id = '<id do playgroup>' WHERE id IN (...)`; rodar a
+   reconciliação de novo não as toca.
 6. **Retrato depois** e comparação — o diff tem de sair vazio:
    ```powershell
    node scripts/snapshot-jogo.mjs > depois.json
@@ -157,4 +163,5 @@ nada aqui roda com `--local`.
 voltam ao comportamento de antes na hora; nada é apagado — playgroups, vínculos e o `playgroup_id`
 das partidas ficam no banco, ignorados. A virada não roda de novo; para **religar**, ligue a
 variável e rode a reconciliação (passo 5) logo em seguida: as partidas registradas durante o
-rollback nasceram sem playgroup e só voltam a aparecer depois dela.
+rollback nasceram sem playgroup e só voltam a aparecer depois dela. As de quem não é da Magicria (outros playgroups) não
+são atribuídas: saem na lista de ambíguas para decisão manual.

@@ -17,11 +17,15 @@
  *
  *   node scripts/virada-playgroups.mjs --reconcile --owner-email=<email> [--with-accounts] [--local]
  *
- *   atribui à Magicria (a do dono indicado) toda partida que ainda esteja sem
- *   playgroup — as abertas com a chave desligada depois da virada (janela do
- *   restart, ou um rollback). Com --with-accounts, vincula também como membro
- *   as contas sem nenhum playgroup. Rode logo depois de ligar a chave e antes
- *   de religá-la após um rollback.
+ *   atribui à Magicria (a do dono indicado) as partidas ainda sem playgroup —
+ *   as abertas com a chave desligada depois da virada (janela do restart, ou
+ *   um rollback) — em que TODOS os jogadores são membros atuais da Magicria.
+ *   As outras (jogadores de outro playgroup, ou misturados) ficam sem
+ *   playgroup e saem listadas como "ambíguas": a partida pertence ao
+ *   playgroup para sempre (RN-006), então o script não chuta. Com
+ *   --with-accounts, vincula antes como membro as contas sem nenhum
+ *   playgroup. Rode logo depois de ligar a chave e antes de religá-la após
+ *   um rollback.
  *
  * O dono é indicado por email, nunca por id. Contas e partidas criadas entre a
  * preparação do schema e a virada entram na Magicria, porque ela varre tudo o
@@ -73,10 +77,8 @@ async function reconcileMagicria() {
             throw new Refused(`não achei o playgroup ${PLAYGROUP_NAME} com dono ${ownerEmail} — a virada já rodou?`);
         }
         const playgroupId = found[0].id;
-        const matches = await client.query(
-            `UPDATE matches SET playgroup_id = $1 WHERE playgroup_id IS NULL`,
-            [playgroupId],
-        );
+        // Contas primeiro: quem entra agora na Magicria conta como membro na
+        // conferência das partidas logo abaixo.
         let accounts = { rowCount: 0 };
         if (withAccounts) {
             accounts = await client.query(
@@ -86,6 +88,27 @@ async function reconcileMagicria() {
                 [playgroupId],
             );
         }
+        // Só as partidas em que nenhum jogador está fora da Magicria (RV2.2).
+        const matches = await client.query(
+            `UPDATE matches m SET playgroup_id = $1
+              WHERE m.playgroup_id IS NULL
+                AND NOT EXISTS (
+                    SELECT 1 FROM match_players mp
+                     WHERE mp.match_id = m.id
+                       AND NOT EXISTS (SELECT 1 FROM playgroup_members pm
+                                        WHERE pm.playgroup_id = $1 AND pm.user_id = mp.user_id))`,
+            [playgroupId],
+        );
+        const { rows: ambiguous } = await client.query(
+            `SELECT m.id, to_char(m."matchDate", 'YYYY-MM-DD HH24:MI') AS date,
+                    string_agg(coalesce(u.name, '#' || mp.user_id), ', ' ORDER BY u.name) AS players
+               FROM matches m
+               LEFT JOIN match_players mp ON mp.match_id = m.id
+               LEFT JOIN users u ON u.id = mp.user_id
+              WHERE m.playgroup_id IS NULL
+              GROUP BY m.id
+              ORDER BY m.id`,
+        );
         const { rows: [{ count: orphans }] } = await client.query(
             `SELECT count(*)::int AS count FROM users u
               WHERE NOT EXISTS (SELECT 1 FROM playgroup_members pm WHERE pm.user_id = u.id)`,
@@ -95,6 +118,10 @@ async function reconcileMagicria() {
         console.log(`  partidas sem playgroup atribuídas: ${matches.rowCount}`);
         console.log(`  contas vinculadas como membro: ${accounts.rowCount}${withAccounts ? '' : ' (sem --with-accounts)'}`);
         console.log(`  contas ainda sem nenhum playgroup: ${orphans}`);
+        console.log(`  ${ambiguous.length} partidas ambíguas não atribuídas${ambiguous.length ? ' (jogadores fora da Magicria; ficam sem playgroup):' : ''}`);
+        for (const m of ambiguous) {
+            console.log(`    #${m.id}  ${m.date}  ${m.players}`);
+        }
     } catch (error) {
         await client.query('ROLLBACK').catch(() => undefined);
         console.error(`✖ nada foi aplicado: ${error.message}`);

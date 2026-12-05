@@ -313,7 +313,10 @@ async function transferOwnership(userId: number, playgroupId: unknown, targetId:
         // Ordem que respeita o índice único parcial (um dono só): primeiro o
         // dono vira admin, depois o alvo vira dono.
         await manager.update(PlaygroupMember, caller.id, { role: "admin" });
-        await manager.update(PlaygroupMember, target.id, { role: "owner" });
+        // Se a conta do alvo sumiu no meio do caminho (remoção concorrente), o
+        // UPDATE não acha a linha: a transação inteira volta (RV2.1).
+        const promoted = await manager.update(PlaygroupMember, target.id, { role: "owner" });
+        if (promoted.affected !== 1) throw memberNotFound();
     });
     return detail(userId, playgroupId);
 }

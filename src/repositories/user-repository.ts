@@ -91,8 +91,11 @@ async function updateProfile(id: number, data: ProfileUpdate): Promise<PublicUse
 /**
  * Apaga a conta. Dono de playgroup é recusado (409 owner-must-transfer): o
  * vínculo de dono cairia no cascade e o playgroup ficaria sem dono (RN-003).
- * A conferência e a remoção correm na mesma transação, com os vínculos de
- * dono travados.
+ * A conferência e a remoção correm na mesma transação. Antes de conferir o
+ * papel, trava as linhas de `playgroups` de todos os vínculos da conta (mesma
+ * ordem de lock do withLockedPlaygroup, ordenada por id): assim uma
+ * transferência de posse em curso para esta conta termina antes da conferência,
+ * ou espera a remoção terminar (RV2.1).
  */
 async function deleteUser(id: number): Promise<boolean> {
     return AppDataSource.transaction(async manager => {
@@ -100,6 +103,14 @@ async function deleteUser(id: number): Promise<boolean> {
         if (!userExisting) {
             return false;
         }
+        await manager.query(
+            `SELECT p.id FROM playgroups p
+               JOIN playgroup_members pm ON pm.playgroup_id = p.id
+              WHERE pm.user_id = $1
+              ORDER BY p.id
+                FOR UPDATE OF p`,
+            [id],
+        );
         const owned: { playgroup_id: string }[] = await manager.query(
             `SELECT playgroup_id FROM playgroup_members WHERE user_id = $1 AND role = 'owner' FOR UPDATE`,
             [id],
