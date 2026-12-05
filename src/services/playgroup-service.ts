@@ -10,7 +10,6 @@ const NAME_MIN = 3;
 const NAME_MAX = 40;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const playgroupRepository = () => AppDataSource.getRepository(Playgroup);
 const memberRepository = () => AppDataSource.getRepository(PlaygroupMember);
 
 export interface PlaygroupSummary {
@@ -141,12 +140,14 @@ async function detail(userId: number, playgroupId: unknown): Promise<PlaygroupDe
     };
 }
 
+/** Renomear passa pelo mesmo lock das ações de membro: admin rebaixado no meio do caminho é recusado (EC-011). */
 async function rename(userId: number, playgroupId: unknown, nameInput: unknown): Promise<{ id: string; name: string }> {
-    const member = await membershipOf(userId, playgroupId);
-    requireRole(member, ["owner", "admin"], "Só o dono ou um administrador renomeia o playgroup.");
-    const name = validName(nameInput);
-    await playgroupRepository().update(member.playgroup.id, { name });
-    return { id: member.playgroup.id, name };
+    return withLockedPlaygroup(userId, playgroupId, async ({ manager, playgroup, caller }) => {
+        requireRole(caller, ["owner", "admin"], "Só o dono ou um administrador renomeia o playgroup.");
+        const name = validName(nameInput);
+        await manager.update(Playgroup, { id: playgroup.id }, { name });
+        return { id: playgroup.id, name };
+    });
 }
 
 // ---------------------------------------------------------------------------
@@ -175,18 +176,30 @@ async function previewInvite(token: unknown): Promise<{ name: string }> {
 
 /** Entrar pelo link: imediato, sem aprovação; já membro não duplica (EC-001). */
 async function acceptInvite(userId: number, token: unknown) {
-    const playgroup = await playgroupByToken(token);
-    const inserted: { role: PlaygroupRole }[] = await AppDataSource.query(
-        `INSERT INTO playgroup_members (playgroup_id, user_id, role) VALUES ($1, $2, 'member')
-         ON CONFLICT (playgroup_id, user_id) DO NOTHING
-         RETURNING role`,
-        [playgroup.id, userId],
-    );
-    const member = await membershipOf(userId, playgroup.id);
-    return {
-        playgroup: { id: playgroup.id, name: playgroup.name, role: member.role },
-        alreadyMember: inserted.length === 0,
-    };
+    if (typeof token !== "string" || !INVITE_TOKEN_PATTERN.test(token)) throw invalidInvite();
+    // Busca e inserção numa transação com a linha do playgroup travada: apagar ou
+    // renovar no meio do aceite espera, e o aceite que perde vê "convite inválido".
+    return AppDataSource.transaction(async manager => {
+        const [playgroup]: { id: string; name: string }[] = await manager.query(
+            `SELECT id, name FROM playgroups WHERE "inviteToken" = $1 FOR UPDATE`,
+            [token],
+        );
+        if (!playgroup) throw invalidInvite();
+        const inserted: { role: PlaygroupRole }[] = await manager.query(
+            `INSERT INTO playgroup_members (playgroup_id, user_id, role) VALUES ($1, $2, 'member')
+             ON CONFLICT (playgroup_id, user_id) DO NOTHING
+             RETURNING role`,
+            [playgroup.id, userId],
+        );
+        const member = await manager.findOne(PlaygroupMember, {
+            where: { playgroup: { id: playgroup.id }, user: { id: userId } },
+        });
+        if (!member) throw invalidInvite();
+        return {
+            playgroup: { id: playgroup.id, name: playgroup.name, role: member.role },
+            alreadyMember: inserted.length === 0,
+        };
+    });
 }
 
 /**

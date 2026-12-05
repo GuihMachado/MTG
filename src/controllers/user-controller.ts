@@ -2,6 +2,7 @@ import type { Request, Response, NextFunction } from 'express';
 import userRepository from '../repositories/user-repository.js';
 import type { ProfileUpdate } from '../interfaces/profile-interface.js';
 import { isPlaygroupsEnforced } from '../config/playgroups.js';
+import { handlePlaygroupError } from './playgroup-controller.js';
 
 /** Data URL de imagem, com teto de tamanho: ~1 MB de base64. */
 const AVATAR_PATTERN = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
@@ -87,13 +88,32 @@ async function updateUser(req: Request, res: Response, next: NextFunction) {
     }
 }
 
+/**
+ * Apagar conta. Com os playgroups ligados, só a própria conta: sem isso uma
+ * sessão de qualquer playgroup apagaria contas de outro (RN-001). Com a chave
+ * desligada o comportamento é o de antes (o front não usa esta rota).
+ */
 async function deleteUser(req: Request, res: Response, next: NextFunction) {
-    const id = Number(req.params.id);
-    const success = await userRepository.deleteUser(id);
-    if (success) {
-        res.status(204).send();
-    } else {
-        res.status(404).json({ message: "User not found or could not be deleted" });
+    try {
+        const id = Number(req.params.id);
+        if (isPlaygroupsEnforced()) {
+            if (!Number.isInteger(id)) {
+                res.status(400).json({ message: "Usuário inválido." });
+                return;
+            }
+            if (req.user?.id !== id) {
+                res.status(403).json({ message: "Você só pode apagar a sua própria conta." });
+                return;
+            }
+        }
+        const success = await userRepository.deleteUser(id);
+        if (success) {
+            res.status(204).send();
+        } else {
+            res.status(404).json({ message: "User not found or could not be deleted" });
+        }
+    } catch (error) {
+        handlePlaygroupError(error, res, next);
     }
 }
 

@@ -1,6 +1,7 @@
 import { AppDataSource } from "../data-source.js";
 import { User } from "../models/user.js";
 import { PlaygroupMember } from "../models/playgroup-member.js";
+import { PlaygroupError } from "../services/playgroup-error.js";
 import type { ProfileUpdate, PublicUser } from "../interfaces/profile-interface.js";
 
 const repository = AppDataSource.getRepository(User);
@@ -87,13 +88,29 @@ async function updateProfile(id: number, data: ProfileUpdate): Promise<PublicUse
     };
 }
 
+/**
+ * Apaga a conta. Dono de playgroup é recusado (409 owner-must-transfer): o
+ * vínculo de dono cairia no cascade e o playgroup ficaria sem dono (RN-003).
+ * A conferência e a remoção correm na mesma transação, com os vínculos de
+ * dono travados.
+ */
 async function deleteUser(id: number): Promise<boolean> {
-    const userExisting = await repository.findOneBy({ id: id });
-    if (!userExisting) {
-        return false;
-    }
-    await repository.remove(userExisting);
-    return true;
+    return AppDataSource.transaction(async manager => {
+        const userExisting = await manager.findOneBy(User, { id });
+        if (!userExisting) {
+            return false;
+        }
+        const owned: { playgroup_id: string }[] = await manager.query(
+            `SELECT playgroup_id FROM playgroup_members WHERE user_id = $1 AND role = 'owner' FOR UPDATE`,
+            [id],
+        );
+        if (owned.length > 0) {
+            throw new PlaygroupError(409, "owner-must-transfer",
+                "Você é dono de um playgroup: transfira a posse ou apague o playgroup antes de apagar a conta.");
+        }
+        await manager.remove(userExisting);
+        return true;
+    });
 }
 
 export default {

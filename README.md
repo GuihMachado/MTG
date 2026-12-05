@@ -116,6 +116,8 @@ sem `--local` o script exige `DATABASE_URL` (produção).
 - `node scripts/virada-playgroups.mjs --owner-email=<email> [--local]` — **virada**: numa transação,
   cria o playgroup Magicria com o dono indicado por email, vincula todas as contas e atribui a ele
   todas as partidas e as Regras da Casa. Recusa se já houver playgroup ou se o email não existir.
+  Com `--reconcile` (idempotente), atribui à Magicria as partidas que ainda estejam sem playgroup
+  (e, com `--with-accounts`, vincula as contas sem playgroup).
 
 ## Virada para playgroups (produção)
 
@@ -137,14 +139,22 @@ nada aqui roda com `--local`.
    ```
 4. **Ligar a chave**: no Render, em *Environment*, criar `PLAYGROUPS_ENFORCED=true` e salvar
    (o serviço reinicia). O front não tem chave própria: ele segue o `enforced` de `GET /playgroups`.
-5. **Retrato depois** e comparação — o diff tem de sair vazio:
+5. **Reconciliar** logo depois que o Render terminar de reiniciar: uma partida aberta na janela
+   entre a virada e o restart nasce sem playgroup e sumiria com a chave ligada. É idempotente:
+   ```powershell
+   node scripts/virada-playgroups.mjs --reconcile --owner-email=<email-do-dono>
+   ```
+   (`--with-accounts` também vincula à Magicria as contas criadas nessa janela; ver H.3.)
+6. **Retrato depois** e comparação — o diff tem de sair vazio:
    ```powershell
    node scripts/snapshot-jogo.mjs > depois.json
    Compare-Object (Get-Content antes.json) (Get-Content depois.json)
    ```
-6. **Conferir no app**: uma sessão já aberta recarrega e cai na Magicria com os mesmos números;
+7. **Conferir no app**: uma sessão já aberta recarrega e cai na Magicria com os mesmos números;
    uma conta nova criada agora, sem convite, vê o estado vazio (e 409 `no-playgroup` nas rotas de jogo).
 
 **Rollback**: no Render, apagar `PLAYGROUPS_ENFORCED` (ou pôr `false`) e salvar. A API e o front
 voltam ao comportamento de antes na hora; nada é apagado — playgroups, vínculos e o `playgroup_id`
-das partidas ficam no banco, ignorados, e a virada não precisa ser refeita para religar.
+das partidas ficam no banco, ignorados. A virada não roda de novo; para **religar**, ligue a
+variável e rode a reconciliação (passo 5) logo em seguida: as partidas registradas durante o
+rollback nasceram sem playgroup e só voltam a aparecer depois dela.
