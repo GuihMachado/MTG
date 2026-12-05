@@ -11,6 +11,7 @@ import houseRulesRouter from './routers/house-rules-router.js';
 import collectionRouter from './routers/collection-router.js';
 import deckRouter from './routers/deck-router.js';
 import playgroupRouter from './routers/playgroup-router.js';
+import inviteRouter from './routers/invite-router.js';
 import { authenticate } from './middlewares/auth-middleware.js';
 import { SESSION_TOKEN_HEADER } from './config/jwt.js';
 
@@ -60,6 +61,8 @@ app.use('/house-rules', authenticate, houseRulesRouter);
 app.use('/collection', authenticate, collectionRouter);
 app.use('/decks', authenticate, deckRouter);
 app.use('/playgroups', authenticate, playgroupRouter);
+// A prévia do convite é aberta (com limite próprio); aceitar exige sessão.
+app.use('/invites', inviteRouter);
 
 app.use((req: Request, res: Response, next: NextFunction) => {
     res.status(404).json({ message: "Rota não encontrada." });

@@ -52,4 +52,47 @@ async function rename(req: Request, res: Response, next: NextFunction) {
     }
 }
 
-export default { list, create, detail, rename };
+/** Chave conferida, depois a operação; PlaygroupError vira status + code. */
+function action(run: (req: Request, res: Response) => Promise<void>) {
+    return async (req: Request, res: Response, next: NextFunction) => {
+        try {
+            assertEnforced();
+            await run(req, res);
+        } catch (error) {
+            handlePlaygroupError(error, res, next);
+        }
+    };
+}
+
+/** `renewInvite` aceito no corpo (DELETE com corpo) ou na query. */
+function wantsRenew(req: Request): boolean {
+    return req.body?.renewInvite === true || req.query.renewInvite === 'true';
+}
+
+const renewInvite = action(async (req, res) => {
+    res.json(await playgroupService.renewInvite(req.user!.id, req.params.id));
+});
+
+const setRole = action(async (req, res) => {
+    res.json(await playgroupService.setRole(req.user!.id, req.params.id, req.params.userId, req.body?.role));
+});
+
+const removeMember = action(async (req, res) => {
+    res.json(await playgroupService.removeMember(req.user!.id, req.params.id, req.params.userId, wantsRenew(req)));
+});
+
+const leave = action(async (req, res) => {
+    await playgroupService.leave(req.user!.id, req.params.id);
+    res.status(204).send();
+});
+
+const transfer = action(async (req, res) => {
+    res.json(await playgroupService.transferOwnership(req.user!.id, req.params.id, req.body?.userId));
+});
+
+const remove = action(async (req, res) => {
+    await playgroupService.remove(req.user!.id, req.params.id, req.body?.confirmName);
+    res.status(204).send();
+});
+
+export default { list, create, detail, rename, renewInvite, setRole, removeMember, leave, transfer, remove };

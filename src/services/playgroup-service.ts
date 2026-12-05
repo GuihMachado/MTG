@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import type { EntityManager } from "typeorm";
 import { AppDataSource } from "../data-source.js";
 import { Playgroup } from "../models/playgroup.js";
 import { PlaygroupMember, type PlaygroupRole } from "../models/playgroup-member.js";
@@ -146,9 +147,185 @@ async function rename(userId: number, playgroupId: unknown, nameInput: unknown):
     return { id: member.playgroup.id, name };
 }
 
+// ---------------------------------------------------------------------------
+// Convite e ciclo de vida (fase 5)
+// ---------------------------------------------------------------------------
+
+const INVITE_TOKEN_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
+
+/** Renovado, apagado e inexistente respondem igual: nada do playgroup vaza. */
+function invalidInvite(): PlaygroupError {
+    return new PlaygroupError(404, "invalid-invite", "Este convite não vale mais. Peça um link novo a quem te convidou.");
+}
+
+async function playgroupByToken(token: unknown, manager: EntityManager = AppDataSource.manager): Promise<Playgroup> {
+    if (typeof token !== "string" || !INVITE_TOKEN_PATTERN.test(token)) throw invalidInvite();
+    const playgroup = await manager.findOne(Playgroup, { where: { inviteToken: token } });
+    if (!playgroup) throw invalidInvite();
+    return playgroup;
+}
+
+/** Prévia aberta do convite: só o nome. */
+async function previewInvite(token: unknown): Promise<{ name: string }> {
+    const playgroup = await playgroupByToken(token);
+    return { name: playgroup.name };
+}
+
+/** Entrar pelo link: imediato, sem aprovação; já membro não duplica (EC-001). */
+async function acceptInvite(userId: number, token: unknown) {
+    const playgroup = await playgroupByToken(token);
+    const inserted: { role: PlaygroupRole }[] = await AppDataSource.query(
+        `INSERT INTO playgroup_members (playgroup_id, user_id, role) VALUES ($1, $2, 'member')
+         ON CONFLICT (playgroup_id, user_id) DO NOTHING
+         RETURNING role`,
+        [playgroup.id, userId],
+    );
+    const member = await membershipOf(userId, playgroup.id);
+    return {
+        playgroup: { id: playgroup.id, name: playgroup.name, role: member.role },
+        alreadyMember: inserted.length === 0,
+    };
+}
+
+/**
+ * Toda mudança de membros roda aqui: trava a linha do playgroup (as mudanças
+ * num mesmo playgroup acontecem uma de cada vez) e relê, DENTRO da transação,
+ * o papel de quem chama — admin rebaixado no meio do caminho é recusado
+ * (EC-011), e duas remoções simultâneas não brigam (EC-008).
+ */
+async function withLockedPlaygroup<T>(
+    userId: number,
+    playgroupId: unknown,
+    work: (ctx: { manager: EntityManager; playgroup: Playgroup; caller: PlaygroupMember }) => Promise<T>,
+): Promise<T> {
+    if (typeof playgroupId !== "string" || !UUID_PATTERN.test(playgroupId)) throw notAMember();
+    return AppDataSource.transaction(async manager => {
+        const [locked]: { id: string }[] = await manager.query(
+            `SELECT id FROM playgroups WHERE id = $1 FOR UPDATE`,
+            [playgroupId],
+        );
+        if (!locked) throw notAMember();
+        const caller = await manager.findOne(PlaygroupMember, {
+            where: { playgroup: { id: playgroupId }, user: { id: userId } },
+            relations: { playgroup: true },
+        });
+        if (!caller) throw notAMember();
+        return work({ manager, playgroup: caller.playgroup, caller });
+    });
+}
+
+function memberNotFound(): PlaygroupError {
+    return new PlaygroupError(404, "member-not-found", "Essa pessoa não está mais no playgroup.");
+}
+
+async function targetOf(manager: EntityManager, playgroupId: string, targetId: unknown): Promise<PlaygroupMember | null> {
+    const id = Number(targetId);
+    if (!Number.isInteger(id) || id <= 0) return null;
+    return manager.findOne(PlaygroupMember, {
+        where: { playgroup: { id: playgroupId }, user: { id } },
+        relations: { user: true },
+    });
+}
+
+async function renewInvite(userId: number, playgroupId: unknown): Promise<{ inviteToken: string }> {
+    return withLockedPlaygroup(userId, playgroupId, async ({ manager, playgroup, caller }) => {
+        requireRole(caller, ["owner", "admin"], "Só o dono ou um administrador renova o link de convite.");
+        const inviteToken = generateInviteToken();
+        await manager.update(Playgroup, playgroup.id, { inviteToken });
+        return { inviteToken };
+    });
+}
+
+async function setRole(userId: number, playgroupId: unknown, targetId: unknown, roleInput: unknown): Promise<PlaygroupDetail> {
+    await withLockedPlaygroup(userId, playgroupId, async ({ manager, playgroup, caller }) => {
+        requireRole(caller, ["owner"], "Só o dono promove ou rebaixa administradores.");
+        if (roleInput !== "admin" && roleInput !== "member") {
+            throw new PlaygroupError(400, "invalid-role", "Papel inválido: use admin ou member.");
+        }
+        const target = await targetOf(manager, playgroup.id, targetId);
+        if (!target) throw memberNotFound();
+        if (target.role === "owner") {
+            throw new PlaygroupError(403, "owner-protected", "O papel do dono só muda transferindo a posse.");
+        }
+        await manager.update(PlaygroupMember, target.id, { role: roleInput });
+    });
+    return detail(userId, playgroupId);
+}
+
+async function removeMember(userId: number, playgroupId: unknown, targetId: unknown, renew: boolean): Promise<PlaygroupDetail> {
+    await withLockedPlaygroup(userId, playgroupId, async ({ manager, playgroup, caller }) => {
+        requireRole(caller, ["owner", "admin"], "Só o dono ou um administrador remove membros.");
+        const target = await targetOf(manager, playgroup.id, targetId);
+        // Já saiu (ou outro admin removeu antes): vale o primeiro, e quem chegou
+        // depois recebe a lista atual sem erro (EC-008).
+        if (target) {
+            if (target.role === "owner") {
+                throw new PlaygroupError(403, "owner-protected", "O dono não pode ser removido.");
+            }
+            if (caller.role === "admin" && target.role !== "member") {
+                throw new PlaygroupError(403, "forbidden-role", "Administrador remove apenas membros comuns.");
+            }
+            await manager.delete(PlaygroupMember, target.id);
+        }
+        if (renew) {
+            await manager.update(Playgroup, playgroup.id, { inviteToken: generateInviteToken() });
+        }
+    });
+    return detail(userId, playgroupId);
+}
+
+async function leave(userId: number, playgroupId: unknown): Promise<void> {
+    await withLockedPlaygroup(userId, playgroupId, async ({ manager, caller }) => {
+        if (caller.role === "owner") {
+            throw new PlaygroupError(
+                409,
+                "owner-must-transfer",
+                "Transfira a posse antes de sair. Se você é o único membro, a saída é apagar o playgroup.",
+            );
+        }
+        await manager.delete(PlaygroupMember, caller.id);
+    });
+}
+
+async function transferOwnership(userId: number, playgroupId: unknown, targetId: unknown): Promise<PlaygroupDetail> {
+    await withLockedPlaygroup(userId, playgroupId, async ({ manager, playgroup, caller }) => {
+        requireRole(caller, ["owner"], "Só o dono transfere a posse.");
+        const target = await targetOf(manager, playgroup.id, targetId);
+        if (!target) throw memberNotFound();
+        if (target.id === caller.id) {
+            throw new PlaygroupError(400, "invalid-target", "Escolha outro membro para receber a posse.");
+        }
+        // Ordem que respeita o índice único parcial (um dono só): primeiro o
+        // dono vira admin, depois o alvo vira dono.
+        await manager.update(PlaygroupMember, caller.id, { role: "admin" });
+        await manager.update(PlaygroupMember, target.id, { role: "owner" });
+    });
+    return detail(userId, playgroupId);
+}
+
+async function remove(userId: number, playgroupId: unknown, confirmName: unknown): Promise<void> {
+    await withLockedPlaygroup(userId, playgroupId, async ({ manager, playgroup, caller }) => {
+        requireRole(caller, ["owner"], "Só o dono apaga o playgroup.");
+        if (typeof confirmName !== "string" || confirmName.trim() !== playgroup.name) {
+            throw new PlaygroupError(400, "name-mismatch", "Digite o nome do playgroup exatamente como ele é para confirmar.");
+        }
+        // O cascade leva vínculos, partidas (e match_players) e Regras da Casa.
+        // Decks e coleção são da pessoa e não são tocados.
+        await manager.delete(Playgroup, playgroup.id);
+    });
+}
+
 export default {
     listFor,
     create,
     detail,
     rename,
+    previewInvite,
+    acceptInvite,
+    renewInvite,
+    setRole,
+    removeMember,
+    leave,
+    transferOwnership,
+    remove,
 };
