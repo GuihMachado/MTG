@@ -95,7 +95,9 @@ async function updateProfile(id: number, data: ProfileUpdate): Promise<PublicUse
  * papel, trava as linhas de `playgroups` de todos os vínculos da conta (mesma
  * ordem de lock do withLockedPlaygroup, ordenada por id): assim uma
  * transferência de posse em curso para esta conta termina antes da conferência,
- * ou espera a remoção terminar (RV2.1).
+ * ou espera a remoção terminar (RV2.1). Depois trava a linha da conta: a
+ * criação de playgroup trava a mesma linha (FOR SHARE), então uma criação em
+ * curso termina antes da conferência, ou espera e vê a conta apagada.
  */
 async function deleteUser(id: number): Promise<boolean> {
     return AppDataSource.transaction(async manager => {
@@ -111,6 +113,10 @@ async function deleteUser(id: number): Promise<boolean> {
                 FOR UPDATE OF p`,
             [id],
         );
+        const locked: unknown[] = await manager.query(`SELECT id FROM users WHERE id = $1 FOR UPDATE`, [id]);
+        if (locked.length === 0) {
+            return false;
+        }
         const owned: { playgroup_id: string }[] = await manager.query(
             `SELECT playgroup_id FROM playgroup_members WHERE user_id = $1 AND role = 'owner' FOR UPDATE`,
             [id],

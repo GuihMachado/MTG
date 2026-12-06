@@ -44,7 +44,7 @@ DATABASE_URL=postgresql://usuario:senha@host/banco?sslmode=require
 | `MAIL_FROM` | — | Remetente verificado no Brevo. **Obrigatório em produção** |
 | `MAIL_FROM_NAME` | `MTG Track` | Nome que aparece como remetente |
 | `FRONTEND_URL` | aberto | Origens do CORS (lista por vírgula); a primeira vira o link do email do PIN |
-| `PLAYGROUPS_ENFORCED` | `false` | Liga os playgroups: dado de jogo passa a ser isolado por grupo. Desligada, a API se comporta exatamente como antes da feature: `GET /playgroups` responde `{ enforced: false }` e as demais rotas de playgroup e convite, 404 `disabled`. Lida a cada requisição |
+| `PLAYGROUPS_ENFORCED` | `false` | Liga os playgroups: dado de jogo passa a ser isolado por grupo. Desligada, a API se comporta exatamente como antes da feature: `GET /playgroups` responde `{ enforced: false }` e as demais rotas de playgroup e convite, 404 `disabled`. Exceção, valendo nos dois estados: `DELETE /users/:id` só apaga a própria conta (403 para outra) e recusa com 409 `owner-must-transfer` quem é dono de um playgroup. Lida a cada requisição |
 
 ### Login por PIN
 

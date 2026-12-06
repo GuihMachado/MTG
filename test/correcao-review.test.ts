@@ -115,7 +115,7 @@ test("RV1.5 partida aberta com a chave desligada depois da virada aparece na Mag
     assert.equal(role, "member");
 });
 
-test("RV1.1 com a chave ligada, DELETE /users/:id só apaga a própria conta", async () => {
+test("RV1.1 DELETE /users/:id só apaga a própria conta, com a chave ligada ou desligada (B7)", async () => {
     const ana = await newAccount("Ana");
     const beto = await newAccount("Beto");
 
@@ -129,10 +129,15 @@ test("RV1.1 com a chave ligada, DELETE /users/:id só apaga a própria conta", a
     assert.equal((await api.query(`SELECT 1 FROM users WHERE id = $1`, [beto.id])).length, 0);
     console.log("RV1.1 DELETE alheio →", alien.status, alien.body.message, "| próprio →", own.status);
 
-    // Chave desligada: comportamento de antes (o front não usa a rota).
+    // Chave desligada: a guarda vale igual (decisão B7 do H.3; o front não usa a rota).
     process.env.PLAYGROUPS_ENFORCED = "false";
     const caio = await newAccount("Caio");
-    assert.equal((await call(ana, "DELETE", `/users/${caio.id}`)).status, 204);
+    const offAlien = await call(ana, "DELETE", `/users/${caio.id}`);
+    assert.equal(offAlien.status, 403, JSON.stringify(offAlien.body));
+    assert.equal((await api.query(`SELECT 1 FROM users WHERE id = $1`, [caio.id])).length, 1);
+    assert.equal((await call(ana, "DELETE", `/users/abc`)).status, 400);
+    assert.equal((await call(caio, "DELETE", `/users/${caio.id}`)).status, 204);
+    console.log("RV1.1/B7 chave desligada: DELETE alheio →", offAlien.status, "| próprio → 204");
 });
 
 test("RV1.2 dono não apaga a própria conta sem passar a posse; depois de transferir, apaga", async () => {
@@ -260,7 +265,6 @@ test("RV2.2 reconciliação só leva à Magicria partidas cujos jogadores são t
     await addMember(quinta.id, q2.id, "member");
 
     // Rollback: chave desligada, as duas mesas nascem sem playgroup.
-    process.env.PLAYGROUPS_ENFORCED = "false";
     const startOf = async (who: Account, a: Account, b: Account) => {
         const res = await call(who, "POST", "/match/start", {
             players: [{ userId: a.id, commander: "A" }, { userId: b.id, commander: "B" }],
@@ -269,10 +273,14 @@ test("RV2.2 reconciliação só leva à Magicria partidas cujos jogadores são t
         await call(who, "PATCH", `/match/finish/${res.body.matchId}`, { winnerId: b.id, matchTimeInMinutes: 15 });
         return res.body.matchId as number;
     };
-    const daMagicria = await startOf(donoMag, donoMag, parceiro);
-    const daQuinta = await startOf(q1, q1, q2);
-
-    process.env.PLAYGROUPS_ENFORCED = "true";
+    process.env.PLAYGROUPS_ENFORCED = "false";
+    let daMagicria: number, daQuinta: number;
+    try {
+        daMagicria = await startOf(donoMag, donoMag, parceiro);
+        daQuinta = await startOf(q1, q1, q2);
+    } finally {
+        process.env.PLAYGROUPS_ENFORCED = "true";
+    }
     const out = virada("--reconcile", `--owner-email=${mag.email}`);
     console.log("RV2.2 reconciliação →", out.trim().replace(/\n\s*/g, " | "));
     assert.match(out, /partidas sem playgroup atribuídas: 1/);
@@ -296,3 +304,60 @@ test("RV2.2 reconciliação só leva à Magicria partidas cujos jogadores são t
     assert.match(again, /partidas sem playgroup atribuídas: 0/);
     assert.match(again, /1 partidas ambíguas não atribuídas/);
 });
+
+test("RV3.2 deleteUser real segurado com o lock dos playgroups: a transferência espera e recebe 404", async () => {
+    const dono = await newAccount("Dono T3");
+    const alvo = await newAccount("Alvo T3");
+    const pg = await createPlaygroup(dono, "Corrida C");
+    await addMember(pg.id, alvo.id, "member");
+
+    // Segura a linha da conta: o deleteUser real trava os playgroups e para no lock da conta.
+    const release = await holdTransaction([`SELECT id FROM users WHERE id = $1 FOR KEY SHARE`, [alvo.id]]);
+    const deleting = call(alvo, "DELETE", `/users/${alvo.id}`);
+    await sleep(300);
+    const transferring = call(dono, "POST", `/playgroups/${pg.id}/transfer`, { userId: alvo.id });
+    await sleep(300);
+    await release();
+    const [del, tr] = await Promise.all([deleting, transferring]);
+
+    const owners = await ownersOf(pg.id);
+    console.log("RV3.2 deleteUser real x transferência →", del.status, "|", tr.status, tr.body?.code ?? "", "| donos:", owners.length);
+    assert.equal(del.status, 204, JSON.stringify(del.body));
+    assert.equal(tr.status, 404, JSON.stringify(tr.body));
+    assert.equal(tr.body.code, "member-not-found");
+    assert.deepEqual(owners, [dono.id]);
+});
+
+test("Criar playgroup enquanto a conta é apagada: nunca sobra playgroup sem dono", async () => {
+    // Ordem 1: a criação (já com o vínculo de dono, sem commit) começa primeiro.
+    const ana = await newAccount("Cria Primeiro");
+    const commit = await holdTransaction(
+        [`SELECT id FROM users WHERE id = $1 FOR SHARE`, [ana.id]],
+        [`INSERT INTO playgroups (id, name, "inviteToken") VALUES ('00000000-0000-4000-8000-0000000000c1', 'Nasce Já', 'tok-corrida-criar-1')`, []],
+        [`INSERT INTO playgroup_members (playgroup_id, user_id, role) VALUES ('00000000-0000-4000-8000-0000000000c1', $1, 'owner')`, [ana.id]]);
+    const deleting = call(ana, "DELETE", `/users/${ana.id}`);
+    await sleep(300);
+    await commit();
+    const del = await deleting;
+    const owners1 = await ownersOf("00000000-0000-4000-8000-0000000000c1");
+    console.log("corrida criar→apagar →", del.status, del.body?.code ?? "", "| donos:", owners1.length);
+    assert.equal(del.status, 409, JSON.stringify(del.body));
+    assert.deepEqual(owners1, [ana.id]);
+
+    // Ordem 2: a remoção da conta (sem commit) começa primeiro.
+    const beto = await newAccount("Apaga Primeiro");
+    const done = await holdTransaction(
+        [`SELECT id FROM users WHERE id = $1 FOR UPDATE`, [beto.id]],
+        [`DELETE FROM users WHERE id = $1`, [beto.id]]);
+    const creating = call(beto, "POST", "/playgroups", { name: "Sem Dono" });
+    await sleep(300);
+    await done();
+    const cr = await creating;
+    const orphans = await api.query(
+        `SELECT p.id FROM playgroups p WHERE NOT EXISTS (SELECT 1 FROM playgroup_members pm WHERE pm.playgroup_id = p.id AND pm.role = 'owner')`);
+    console.log("corrida apagar→criar →", cr.status, cr.body?.code ?? "", "| playgroups sem dono:", orphans.length);
+    assert.equal(cr.status, 404, JSON.stringify(cr.body));
+    assert.equal(cr.body.code, "user-not-found");
+    assert.equal(orphans.length, 0);
+});
+

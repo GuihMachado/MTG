@@ -96,6 +96,12 @@ async function create(userId: number, nameInput: unknown): Promise<PlaygroupSumm
 
     // Playgroup e vínculo de dono nascem juntos: nunca existe playgroup sem dono.
     return AppDataSource.transaction(async manager => {
+        // Trava a conta contra uma remoção concorrente: se ela já foi apagada,
+        // recusa; se a remoção vier depois, ela espera e vê o vínculo de dono.
+        const account: unknown[] = await manager.query(`SELECT id FROM users WHERE id = $1 FOR SHARE`, [userId]);
+        if (account.length === 0) {
+            throw new PlaygroupError(404, "user-not-found", "Sua conta não existe mais.");
+        }
         const playgroup = await manager.save(manager.create(Playgroup, {
             name,
             inviteToken: generateInviteToken(),

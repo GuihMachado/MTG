@@ -96,15 +96,14 @@ async function updateUser(req: Request, res: Response, next: NextFunction) {
 async function deleteUser(req: Request, res: Response, next: NextFunction) {
     try {
         const id = Number(req.params.id);
-        if (isPlaygroupsEnforced()) {
-            if (!Number.isInteger(id)) {
-                res.status(400).json({ message: "Usuário inválido." });
-                return;
-            }
-            if (req.user?.id !== id) {
-                res.status(403).json({ message: "Você só pode apagar a sua própria conta." });
-                return;
-            }
+        // Só a própria conta, com a chave ligada ou desligada (decisão B7).
+        if (!Number.isInteger(id)) {
+            res.status(400).json({ message: "Usuário inválido." });
+            return;
+        }
+        if (req.user?.id !== id) {
+            res.status(403).json({ message: "Você só pode apagar a sua própria conta." });
+            return;
         }
         const success = await userRepository.deleteUser(id);
         if (success) {
