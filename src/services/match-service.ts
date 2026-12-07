@@ -389,22 +389,45 @@ export class MatchService {
             throw new Error("O vencedor deve ser um dos jogadores da partida.");
         }
 
-        match.winner = (winnerId === null ? null : { id: winnerId }) as Relation<User>;
-        match.closedAt = new Date();
-        match.matchTime = Math.max(0, Math.round(Number(input?.matchTimeInMinutes) || 0));
+        const closedAt = new Date();
+        const matchTime = Math.max(0, Math.round(Number(input?.matchTimeInMinutes) || 0));
 
         // A mesa do encerramento é opcional: o front antigo não manda, e uma
         // mesa inválida não pode impedir ninguém de fechar a partida.
+        let table: { tableState: Match["tableState"]; tableSavedAt: Date } | null = null;
         if (input?.table) {
             try {
-                match.tableState = this.sanitizeTable(input.table, match);
-                match.tableSavedAt = new Date();
+                table = { tableState: this.sanitizeTable(input.table, match), tableSavedAt: closedAt };
             } catch {
                 // Sem vida final no detalhe, e a partida fecha igual.
             }
         }
 
-        return await this.matchRepository.save(match);
+        // Update condicional: dois celulares encerrando ao mesmo tempo não
+        // gravam os dois. Só fecha quem achar a partida ainda aberta; o outro
+        // relê e cai na regra de cima (mesmo resultado = sucesso, outro = conflito).
+        const result = await this.matchRepository
+            .createQueryBuilder()
+            .update(Match)
+            .set({
+                winner: (winnerId === null ? null : { id: winnerId }) as Relation<User>,
+                closedAt,
+                matchTime,
+                ...(table ?? {}),
+            })
+            .where("id = :id AND closed_at IS NULL AND winner_id IS NULL", { id: matchId })
+            .execute();
+
+        const saved = await this.matchRepository.findOne({
+            where: { id: matchId },
+            relations: ["playersConnection", "playersConnection.user", "winner"]
+        });
+        if (!saved) throw new Error("Partida não encontrada.");
+        if (!result.affected) {
+            const recorded = saved.winner?.id ?? null;
+            if (recorded !== winnerId) throw new MatchClosedConflict(recorded, saved.closedAt ?? saved.matchDate);
+        }
+        return saved;
     }
 
     /**

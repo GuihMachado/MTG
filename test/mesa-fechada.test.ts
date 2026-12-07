@@ -163,3 +163,29 @@ test("C2.5 salvar a mesa de partida já fechada é recusado, com ou sem vencedor
     assert.equal(recusa2.status, 400);
     assert.equal(recusa2.body.message, "Esta partida já foi encerrada.");
 });
+
+test("CR1.7 dois encerramentos diferentes ao mesmo tempo: um grava, o outro recebe o conflito", async () => {
+    for (let round = 0; round < 5; round++) {
+        const id = await newMatch();
+        const [a, b] = await Promise.all([
+            call(ana, "PATCH", `/match/finish/${id}`, { winnerId: ana.id, matchTimeInMinutes: 10, table: table(30) }),
+            call(bruno, "PATCH", `/match/finish/${id}`, { winnerId: bruno.id, matchTimeInMinutes: 11 }),
+        ]);
+        const statuses = [a.status, b.status].sort();
+        assert.deepEqual(statuses, [200, 400], `rodada ${round}: ${JSON.stringify([a.body, b.body])}`);
+        const loser = a.status === 400 ? a : b;
+        const winnerRecorded = (await row(id)).winner_id;
+        assert.equal(loser.body.winnerId, winnerRecorded, "o conflito devolve o vencedor que ficou gravado");
+        assert.equal(winnerRecorded, a.status === 200 ? ana.id : bruno.id);
+    }
+});
+
+test("CR1.7 o mesmo encerramento ao mesmo tempo responde 200 aos dois", async () => {
+    const id = await newMatch();
+    const [a, b] = await Promise.all([
+        call(ana, "PATCH", `/match/finish/${id}`, { winnerId: carla.id, matchTimeInMinutes: 10 }),
+        call(bruno, "PATCH", `/match/finish/${id}`, { winnerId: carla.id, matchTimeInMinutes: 10 }),
+    ]);
+    assert.deepEqual([a.status, b.status], [200, 200]);
+    assert.equal((await row(id)).winner_id, carla.id);
+});
