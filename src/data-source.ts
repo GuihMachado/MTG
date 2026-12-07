@@ -10,6 +10,7 @@ import { Deck } from "./models/deck.js";
 import { DeckCard } from "./models/deck-card.js";
 import { Playgroup } from "./models/playgroup.js";
 import { PlaygroupMember } from "./models/playgroup-member.js";
+import { UxEvent } from "./models/ux-event.js";
 
 dotenv.config();
 
@@ -52,7 +53,8 @@ export const AppDataSource = new DataSource({
         Deck,
         DeckCard,
         Playgroup,
-        PlaygroupMember
+        PlaygroupMember,
+        UxEvent
     ],
     subscribers: [],
     migrations: [],

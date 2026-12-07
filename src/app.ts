@@ -12,6 +12,7 @@ import collectionRouter from './routers/collection-router.js';
 import deckRouter from './routers/deck-router.js';
 import playgroupRouter from './routers/playgroup-router.js';
 import inviteRouter from './routers/invite-router.js';
+import uxEventRouter from './routers/ux-event-router.js';
 import { authenticate } from './middlewares/auth-middleware.js';
 import { SESSION_TOKEN_HEADER } from './config/jwt.js';
 
@@ -63,6 +64,8 @@ app.use('/decks', authenticate, deckRouter);
 app.use('/playgroups', authenticate, playgroupRouter);
 // A prévia do convite é aberta (com limite próprio); aceitar exige sessão.
 app.use('/invites', inviteRouter);
+// Medição anônima de uso: aberta, com limite próprio (ux-event-router).
+app.use('/events', uxEventRouter);
 
 app.use((req: Request, res: Response, next: NextFunction) => {
     res.status(404).json({ message: "Rota não encontrada." });

@@ -49,6 +49,8 @@ const TABLES = [
     // Playgroups: a versão com as entidades novas lê estas tabelas em toda partida.
     { name: 'playgroups', file: '2026-12-04-playgroups.sql' },
     { name: 'playgroup_members', file: '2026-12-04-playgroups.sql' },
+    // Sem ela, todo POST /events cai em 500 e a medição de uso some calada.
+    { name: 'ux_events', file: '2026-12-07-eventos-ux.sql' },
 ];
 
 const COLUMNS = [
