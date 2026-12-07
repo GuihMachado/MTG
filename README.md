@@ -79,6 +79,9 @@ Um playgroup é o grupo com quem a pessoa joga. Com `PLAYGROUPS_ENFORCED=true`:
   `invalid-target` e `name-mismatch`, 404 `member-not-found` e `invalid-invite`.
 - `GET /match/total` devolve o total geral da conta (`{ wins, total, winRate }`) somando os
   playgroups atuais, sem adversários nem nomes de grupo.
+- `GET /match/user/:userId?limit=N` devolve só as N partidas mais recentes (por id, da mais nova
+  para a mais velha), com N de 1 a 50; acima de 50 vale 50, e valor inválido ou menor que 1 é
+  ignorado (lista inteira, como sem o parâmetro). A Nova partida usa `?limit=1` para a última mesa.
 
 | Método | Rota | O que faz |
 | --- | --- | --- |
