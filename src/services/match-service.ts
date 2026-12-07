@@ -95,7 +95,8 @@ export class MatchService {
         return described;
     }
 
-    async getMatchesByUser(userId: number, playgroupId?: string, viewerId?: number) {
+    /** Partidas da pessoa, da mais recente para trás; `limit` corta nas N primeiras. */
+    async getMatchesByUser(userId: number, playgroupId?: string, viewerId?: number, limit?: number) {
         if (playgroupId && !(await this.isVisibleUser(userId, playgroupId, viewerId))) return [];
 
         // Filtrar direto por playersConnection.user.id também filtraria a relação
@@ -106,9 +107,9 @@ export class MatchService {
             .where("mp.user_id = :userId", { userId });
         if (playgroupId) query.andWhere("match.playgroup_id = :playgroupId", { playgroupId });
         query.andWhere("(match.closed_at IS NULL OR match.winner_id IS NOT NULL)");
-        const rows = await query
-            .select("match.id", "id")
-            .getRawMany();
+        query.select("match.id", "id").orderBy("match.id", "DESC");
+        if (limit) query.limit(limit);
+        const rows = await query.getRawMany();
 
         if (rows.length === 0) return [];
 

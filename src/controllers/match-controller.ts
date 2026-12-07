@@ -63,6 +63,17 @@
         }
     }
 
+    /**
+     * `?limit=N` do histórico: inteiro de 1 a 50; acima de 50 vale 50; ausente
+     * ou inválido (0, negativo, texto) é sem limite, a resposta de sempre.
+     */
+    function historyLimit(raw: unknown): number | undefined {
+        if (typeof raw !== "string" || !/^\d+$/.test(raw)) return undefined;
+        const value = Number(raw);
+        if (value < 1) return undefined;
+        return Math.min(value, 50);
+    }
+
     async function getMatchesByUserId(req: Request, res: Response, next: NextFunction) {
         try {
             const userId = Number(req.params.userId);
@@ -72,7 +83,7 @@
                 return;
             }
 
-            const matches = await matchService.getMatchesByUser(userId, req.playgroup?.id, req.user?.id);
+            const matches = await matchService.getMatchesByUser(userId, req.playgroup?.id, req.user?.id, historyLimit(req.query.limit));
             res.json(matches);
         } catch (error: any) {
             res.status(404).json({ message: error.message });
