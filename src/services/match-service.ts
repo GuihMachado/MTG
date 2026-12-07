@@ -38,6 +38,16 @@ function buildCommanderImageUrl(commander?: string | null) {
  * com a chave ligada, conferem a filiação no playgroup da própria partida:
  * fora dele, a resposta é a de partida inexistente.
  */
+/**
+ * Partida fechada sem vencedor é descartada: não aparece em lista nenhuma
+ * (decisão de Guilherme na inspeção da mesa-assento). A linha fica no banco
+ * para o encerramento repetido e o conflito entre celulares seguirem valendo,
+ * e o GET /match/:id dela ainda responde (a mesa precisa saber que fechou).
+ */
+function isListed(match: Match): boolean {
+    return !(match.closedAt && !match.winner);
+}
+
 export class MatchService {
     private matchRepository = AppDataSource.getRepository(Match);
 
@@ -46,7 +56,7 @@ export class MatchService {
             ...(playgroupId ? { where: { playgroup: { id: playgroupId } } } : {}),
             relations: MATCH_RELATIONS
         });
-        return this.describeDecks(matches);
+        return this.describeDecks(matches.filter(isListed));
     }
 
     /**
@@ -95,6 +105,7 @@ export class MatchService {
             .innerJoin("match.playersConnection", "mp")
             .where("mp.user_id = :userId", { userId });
         if (playgroupId) query.andWhere("match.playgroup_id = :playgroupId", { playgroupId });
+        query.andWhere("(match.closed_at IS NULL OR match.winner_id IS NOT NULL)");
         const rows = await query
             .select("match.id", "id")
             .getRawMany();

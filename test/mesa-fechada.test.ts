@@ -1,7 +1,7 @@
 /**
  * Plano mesa-assento, fase 2 — partida fechada sem vencedor e encerramento
  * repetível. `closed_at` marca a partida encerrada; vencedor nulo com
- * `closed_at` fica fora do ranking e das estatísticas e aparece no histórico.
+ * `closed_at` é descartada: fora do ranking, das estatísticas e das listas.
  */
 import { test, before, after } from "node:test";
 import assert from "node:assert/strict";
@@ -125,7 +125,7 @@ test("C2.3 encerramento diferente do gravado responde 400 com o resultado gravad
     assert.equal((await row(sem)).winner_id, null);
 });
 
-test("C2.4 fechada sem vencedor fica fora do ranking e das estatísticas e aparece no histórico", async () => {
+test("C2.4 fechada sem vencedor é descartada: fora do ranking, das estatísticas e do histórico", async () => {
     // Contas novas para isolar os números dos outros testes.
     const [dani, eva] = await Promise.all(["Dani", "Eva"].map(account));
     const id = await newMatch([dani!, eva!]);
@@ -138,11 +138,20 @@ test("C2.4 fechada sem vencedor fica fora do ranking e das estatísticas e apare
     assert.deepEqual((await call(dani!, "GET", `/match/user/${dani!.id}/stats`)).body, { wins: 0, losses: 0, total: 0, winRate: 0 });
     assert.deepEqual((await call(dani!, "GET", "/match/total")).body, { wins: 0, total: 0, winRate: 0 });
 
+    // Decisão de Guilherme na inspeção: partida sem vencedor não vira cartão.
     const historico = (await call(dani!, "GET", `/match/user/${dani!.id}`)).body;
-    const partida = historico.find((m: any) => m.id === id);
-    assert.ok(partida, "a partida aparece no histórico");
-    assert.equal(partida.winner, null);
-    assert.ok(partida.closedAt, "closedAt preenchido na resposta");
+    assert.equal(historico.find((m: any) => m.id === id), undefined, "fora do histórico do jogador");
+    const todas = (await call(dani!, "GET", "/match")).body;
+    assert.equal(todas.find((m: any) => m.id === id), undefined, "fora da lista geral");
+
+    // Com vencedor e aberta seguem na lista.
+    const vencida = await newMatch([dani!, eva!]);
+    assert.equal((await call(dani!, "PATCH", `/match/finish/${vencida}`, { winnerId: eva!.id, matchTimeInMinutes: 9 })).status, 200);
+    const aberta = await newMatch([dani!, eva!]);
+    const ids = (await call(dani!, "GET", `/match/user/${dani!.id}`)).body.map((m: any) => m.id);
+    assert.ok(ids.includes(vencida) && ids.includes(aberta), JSON.stringify(ids));
+
+    // O detalhe direto ainda responde: a mesa precisa saber que a partida fechou.
 
     const detalhe = (await call(dani!, "GET", `/match/${id}`)).body;
     assert.equal(detalhe.winner, null);
