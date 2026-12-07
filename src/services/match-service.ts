@@ -1,4 +1,4 @@
-import { In } from "typeorm";
+import { In, type Relation } from "typeorm";
 import { AppDataSource } from "../data-source.js";
 import type { CreateMatch, FinishMatch, MatchDeckDto, TableState } from "../interfaces/match-interface.js";
 import { MatchPlayer } from "../models/match-player.js";
@@ -8,6 +8,16 @@ import { Deck } from "../models/deck.js";
 import { PlaygroupMember } from "../models/playgroup-member.js";
 import { commanderSnapshot, toMatchColors } from "./deck-service.js";
 import { isPlaygroupsEnforced } from "../config/playgroups.js";
+
+/**
+ * Encerramento diferente do que já está gravado. Leva o resultado gravado para
+ * a resposta 400: o celular mostra "Outro celular já encerrou esta partida".
+ */
+export class MatchClosedConflict extends Error {
+    constructor(public readonly winnerId: number | null, public readonly closedAt: Date) {
+        super("Esta partida já foi encerrada.");
+    }
+}
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -347,6 +357,12 @@ export class MatchService {
         return byId;
     }
 
+    /**
+     * Encerra a partida, com ou sem vencedor. Repetível: o mesmo resultado de
+     * novo responde como sucesso sem mexer no banco (o celular sem rede reenvia
+     * até chegar); um resultado diferente do gravado é conflito e devolve o
+     * gravado, para o celular explicar o que aconteceu (outro celular encerrou).
+     */
     async finishMatch(matchId: number, input: FinishMatch, viewerId?: number) {
         // Fora do playgroup da partida, a resposta é a de partida inexistente.
         if (!(await this.canSee(matchId, viewerId))) throw new Error("Partida não encontrada.");
@@ -359,20 +375,27 @@ export class MatchService {
             throw new Error("Partida não encontrada.");
         }
 
-        if (match.winner) {
-            throw new Error("Esta partida já foi encerrada.");
+        const winnerId = input?.winnerId === undefined || input?.winnerId === null ? null : Number(input.winnerId);
+
+        // Partida antiga com vencedor e sem closed_at (antes do SQL) também
+        // conta como encerrada.
+        if (match.closedAt || match.winner) {
+            const recorded = match.winner?.id ?? null;
+            if (recorded === winnerId) return match;
+            throw new MatchClosedConflict(recorded, match.closedAt ?? match.matchDate);
         }
 
-        if (!match.playersConnection.some(p => p.user.id === input.winnerId)) {
+        if (winnerId !== null && !match.playersConnection.some(p => p.user.id === winnerId)) {
             throw new Error("O vencedor deve ser um dos jogadores da partida.");
         }
 
-        match.winner = { id: input.winnerId } as User;
-        match.matchTime = Math.max(0, Math.round(Number(input.matchTimeInMinutes) || 0));
+        match.winner = (winnerId === null ? null : { id: winnerId }) as Relation<User>;
+        match.closedAt = new Date();
+        match.matchTime = Math.max(0, Math.round(Number(input?.matchTimeInMinutes) || 0));
 
         // A mesa do encerramento é opcional: o front antigo não manda, e uma
         // mesa inválida não pode impedir ninguém de fechar a partida.
-        if (input.table) {
+        if (input?.table) {
             try {
                 match.tableState = this.sanitizeTable(input.table, match);
                 match.tableSavedAt = new Date();
@@ -396,7 +419,7 @@ export class MatchService {
         });
 
         if (!match) throw new Error("Partida não encontrada.");
-        if (match.winner) throw new Error("Esta partida já foi encerrada.");
+        if (match.winner || match.closedAt) throw new Error("Esta partida já foi encerrada.");
 
         const savedAt = new Date();
         await this.matchRepository.update(match.id, {

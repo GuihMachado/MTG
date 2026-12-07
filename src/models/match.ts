@@ -63,6 +63,14 @@ export class Match {
     @Column({ type: "timestamptz", nullable: true })
     tableSavedAt: Date | null;
 
+    /**
+     * Quando a partida foi encerrada, com ou sem vencedor. Nulo = partida
+     * aberta. Vencedor nulo com closedAt = fechada sem vencedor: fica no
+     * histórico e fora do ranking e das estatísticas.
+     */
+    @Column({ type: "timestamptz", nullable: true, name: "closed_at" })
+    closedAt: Date | null;
+
     @BeforeInsert()
     validarJogadores() {
         if (!this.playersConnection || this.playersConnection.length < 2) {

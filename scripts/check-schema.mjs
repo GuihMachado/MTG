@@ -75,6 +75,8 @@ const COLUMNS = [
     // Sem estas, toda leitura de partida quebra: a entidade seleciona playgroup_id.
     { table: 'matches', column: 'playgroup_id', file: '2026-12-04-playgroups.sql' },
     { table: 'house_rules', column: 'playgroup_id', file: '2026-12-04-playgroups.sql' },
+    // Sem ela, toda leitura de partida quebra (a entidade seleciona closed_at).
+    { table: 'matches', column: 'closed_at', file: '2026-12-07-partida-encerrada.sql' },
 ];
 
 await client.connect();

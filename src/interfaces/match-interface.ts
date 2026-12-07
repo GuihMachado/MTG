@@ -15,7 +15,8 @@ export interface CreateMatch {
 }
 
 export interface FinishMatch {
-    winnerId: number;
+    /** Ausente ou null = fechar sem vencedor. */
+    winnerId?: number | null;
     matchTimeInMinutes: number;
     /** A mesa no momento do encerramento — é a vida final do detalhe. */
     table?: TableState;

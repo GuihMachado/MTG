@@ -1,5 +1,5 @@
     import type { Request, Response, NextFunction } from 'express';
-    import matchService from '../services/match-service.js';
+    import matchService, { MatchClosedConflict } from '../services/match-service.js';
     import type { CreateMatch, FinishMatch, TableState } from '../interfaces/match-interface.js';
 
     async function startMatch(req: Request, res: Response, next: NextFunction) {
@@ -18,6 +18,10 @@
             await matchService.finishMatch(Number(req.params.id), data as FinishMatch, req.user?.id);
             res.status(200).json({ message: "Partida finalizada com sucesso." });
         } catch (error: any) {
+            if (error instanceof MatchClosedConflict) {
+                res.status(400).json({ message: error.message, winnerId: error.winnerId, closedAt: error.closedAt });
+                return;
+            }
             res.status(400).json({ message: error.message });
         }
     }
