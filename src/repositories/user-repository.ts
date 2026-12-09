@@ -60,14 +60,14 @@ async function updateProfile(id: number, data: ProfileUpdate): Promise<PublicUse
         const email = data.email.trim().toLowerCase();
 
         if (!/^[^s@]+@[^s@]+.[^s@]+$/.test(email)) {
-            throw new Error("Email inválido.");
+            throw new Error("E-mail inválido.");
         }
 
         // A coluna é unique: sem esta checagem o conflito volta como erro de
         // banco, com mensagem que não serve para mostrar na tela.
         const taken = await repository.findOneBy({ email: email });
         if (taken && taken.id !== id) {
-            throw new Error("Este email já está cadastrado.");
+            throw new Error("Este e-mail já está cadastrado.");
         }
 
         user.email = email;

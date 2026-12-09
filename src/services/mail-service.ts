@@ -29,8 +29,8 @@ function content(name: string, pin: string, reason: PinEmailReason) {
         : `Recebemos um pedido para recuperar o seu acesso ao MTG Track. Use o PIN abaixo para entrar e criar um novo.`;
     const subject = reason === "welcome" ? "Seu PIN de acesso ao MTG Track" : "Seu PIN para recuperar o acesso ao MTG Track";
     const footer = reason === "recover"
-        ? "Se não foi você, ignore este email: o seu PIN atual continua valendo."
-        : "Se você não pediu esta conta, ignore este email.";
+        ? "Se não foi você, ignore este e-mail: o seu PIN atual continua valendo."
+        : "Se você não pediu esta conta, ignore este e-mail.";
     const url = appUrl();
 
     const text = `Olá, ${name}!\n\n${intro}\n\nPIN: ${pin}\n\nEle vale por 24 horas e só pode ser usado uma vez.\n${url}\n\n${footer}`;
@@ -57,7 +57,7 @@ export async function sendPinEmail(to: string, name: string, pin: string, reason
 
     if (!apiKey) {
         if (process.env.NODE_ENV === "production") {
-            throw new Error("Envio de email não configurado.");
+            throw new Error("Envio de e-mail não configurado.");
         }
         console.log(`✉️  [sem BREVO_API_KEY] PIN de ${reason === "welcome" ? "boas-vindas" : "recuperação"} para ${to}: ${pin}`);
         return;
@@ -79,6 +79,6 @@ export async function sendPinEmail(to: string, name: string, pin: string, reason
         // O corpo do Brevo explica o motivo (remetente não verificado, chave
         // errada); fica no log do servidor, a tela recebe mensagem genérica.
         console.error(`Brevo recusou o envio (${response.status}):`, await response.text().catch(() => ""));
-        throw new Error("Não foi possível enviar o email agora. Tente de novo em alguns minutos.");
+        throw new Error("Não foi possível enviar o e-mail agora. Tente de novo em alguns minutos.");
     }
 }

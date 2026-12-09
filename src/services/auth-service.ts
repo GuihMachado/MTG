@@ -26,7 +26,7 @@ export class AuthError extends Error {
     }
 }
 
-const INVALID_LOGIN = "Email ou PIN inválidos.";
+const INVALID_LOGIN = "E-mail ou PIN inválidos.";
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function normalizeEmail(email: unknown): string {
@@ -72,10 +72,10 @@ async function register(name: unknown, emailInput: unknown) {
         throw new AuthError(400, "O nome deve ter pelo menos 3 letras.");
     }
     if (!EMAIL_PATTERN.test(email)) {
-        throw new AuthError(400, "Email inválido.");
+        throw new AuthError(400, "E-mail inválido.");
     }
     if (await userRepository.findOneBy({ email })) {
-        throw new AuthError(409, "Este email já está cadastrado.");
+        throw new AuthError(409, "Este e-mail já está cadastrado.");
     }
 
     const user = userRepository.create({ name: trimmedName, email, isActive: true });
@@ -90,7 +90,7 @@ async function register(name: unknown, emailInput: unknown) {
         throw error;
     }
 
-    return { message: "Conta criada. Enviamos um PIN para o seu email." };
+    return { message: "Conta criada. Enviamos um PIN para o seu e-mail." };
 }
 
 /**
@@ -162,7 +162,7 @@ async function registerFailure(userId: number, failedAttempts: number) {
  */
 async function forgotPin(emailInput: unknown) {
     const email = normalizeEmail(emailInput);
-    const answer = { message: "Se houver uma conta com esse email, enviamos um PIN para ele." };
+    const answer = { message: "Se houver uma conta com esse e-mail, enviamos um PIN para ele." };
 
     if (!EMAIL_PATTERN.test(email)) {
         return answer;
