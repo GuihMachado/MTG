@@ -16,6 +16,8 @@ export interface HistoryPage {
     result?: HistoryResult | undefined;
     /** Já normalizado por `commanderKey`. */
     commander?: string | undefined;
+    /** Uuid do deck no assento de `userId` (já validado). */
+    deck?: string | undefined;
 }
 
 export type HistoryResult = "wins" | "losses" | "fun" | "open";
@@ -118,12 +120,13 @@ export class MatchService {
      * Histórico de `userId`, da partida mais nova para trás (por id). `page`
      * recorta: `result` filtra do ponto de vista de `userId`, `commander`
      * compara com o comandante do assento dele (mesma normalização do
-     * `deckKey` do front), e `offset`/`limit` vêm depois dos filtros. Sem
+     * `deckKey` do front), `deck` exige esse deck no assento dele, e
+     * `offset`/`limit` vêm depois dos filtros. Sem
      * `page`, a lista inteira, como sempre.
      */
     async getMatchesByUser(userId: number, playgroupId?: string, viewerId?: number, page: HistoryPage = {}) {
         if (playgroupId && !(await this.isVisibleUser(userId, playgroupId, viewerId))) return [];
-        const { limit, offset = 0, result, commander } = page;
+        const { limit, offset = 0, result, commander, deck } = page;
 
         // Filtrar direto por playersConnection.user.id também filtraria a relação
         // carregada (cada partida viria só com o próprio usuário). Por isso a busca
@@ -137,6 +140,7 @@ export class MatchService {
         if (result === "losses") query.andWhere("match.winner_id IS NOT NULL AND match.winner_id <> :userId");
         if (result === "fun") query.andWhere('match."isFun" = true');
         if (result === "open") query.andWhere("match.closed_at IS NULL");
+        if (deck) query.andWhere("mp.deck_id = :deck", { deck });
         query.select("match.id", "id").orderBy("match.id", "DESC");
 
         let ids: number[];
@@ -201,7 +205,7 @@ export class MatchService {
     async getUserRecentDecks(userId: number, limit: number = 5, playgroupId?: string, viewerId?: number) {
         const matches = await this.getMatchesByUser(userId, playgroupId, viewerId);
 
-        const decks: { commander: string; imageCard: string | null; colors: string }[] = [];
+        const decks: { commander: string; imageCard: string | null; colors: string; deckId: string | null }[] = [];
         const seen = new Set<string>();
 
         for (const match of matches) {
@@ -216,7 +220,10 @@ export class MatchService {
             decks.push({
                 commander,
                 imageCard: buildCommanderImageUrl(commander),
-                colors: myPlayerInfo.colors || ""
+                colors: myPlayerInfo.colors || "",
+                // O deck da partida mais recente com esse comandante; null em
+                // partida sem vínculo (antes do "Deck na mesa" ou deck apagado).
+                deckId: myPlayerInfo.deck?.id ?? null
             });
 
             if (decks.length >= limit) break;

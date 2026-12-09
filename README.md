@@ -91,6 +91,10 @@ Um playgroup é o grupo com quem a pessoa joga. Com `PLAYGROUPS_ENFORCED=true`:
   - `?commander=<nome>` casa com o comandante do assento de `:userId`, sem acento, sem caixa e sem
     espaços nas pontas (a mesma chave do `deckKey` do front). O filtro roda no Node, e `offset`/`limit`
     valem depois dele.
+  - `?deck=<uuid>` traz só as partidas em que o assento de `:userId` usou esse deck (o placar do
+    Deck da vez no Painel). Partida sem vínculo com deck fica fora; valor que não é uuid é ignorado.
+- `GET /match/user/:userId/recent-decks` devolve, para cada comandante recente, `deckId`: o deck da
+  partida mais recente com ele, ou `null` quando ela não tem vínculo com deck.
 
 | Método | Rota | O que faz |
 | --- | --- | --- |

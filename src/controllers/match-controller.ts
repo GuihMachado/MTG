@@ -94,6 +94,13 @@
         return key || undefined;
     }
 
+    const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+    /** `?deck=` do histórico: uuid do deck no assento de `:userId`; outro valor é ignorado. */
+    function historyDeck(raw: unknown): string | undefined {
+        return typeof raw === "string" && UUID.test(raw) ? raw : undefined;
+    }
+
     async function getMatchesByUserId(req: Request, res: Response, next: NextFunction) {
         try {
             const userId = Number(req.params.userId);
@@ -108,6 +115,7 @@
                 offset: historyOffset(req.query.offset),
                 result: historyResult(req.query.result),
                 commander: historyCommander(req.query.commander),
+                deck: historyDeck(req.query.deck),
             });
             res.json(matches);
         } catch (error: any) {
