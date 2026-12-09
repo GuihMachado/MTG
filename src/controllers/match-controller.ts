@@ -1,5 +1,5 @@
     import type { Request, Response, NextFunction } from 'express';
-    import matchService, { MatchClosedConflict } from '../services/match-service.js';
+    import matchService, { MatchClosedConflict, commanderKey, type HistoryResult } from '../services/match-service.js';
     import type { CreateMatch, FinishMatch, TableState } from '../interfaces/match-interface.js';
 
     async function startMatch(req: Request, res: Response, next: NextFunction) {
@@ -74,6 +74,26 @@
         return Math.min(value, 50);
     }
 
+    /** `?offset=N` do histórico: inteiro ≥ 0; ausente ou inválido vale 0. */
+    function historyOffset(raw: unknown): number {
+        if (typeof raw !== "string" || !/^\d+$/.test(raw)) return 0;
+        return Number(raw);
+    }
+
+    const HISTORY_RESULTS: readonly HistoryResult[] = ["wins", "losses", "fun", "open"];
+
+    /** `?result=` do histórico, do ponto de vista de `:userId`; outro valor é ignorado. */
+    function historyResult(raw: unknown): HistoryResult | undefined {
+        return HISTORY_RESULTS.find(value => value === raw);
+    }
+
+    /** `?commander=` do histórico, já normalizado; vazio é ignorado. */
+    function historyCommander(raw: unknown): string | undefined {
+        if (typeof raw !== "string") return undefined;
+        const key = commanderKey(raw);
+        return key || undefined;
+    }
+
     async function getMatchesByUserId(req: Request, res: Response, next: NextFunction) {
         try {
             const userId = Number(req.params.userId);
@@ -83,7 +103,12 @@
                 return;
             }
 
-            const matches = await matchService.getMatchesByUser(userId, req.playgroup?.id, req.user?.id, historyLimit(req.query.limit));
+            const matches = await matchService.getMatchesByUser(userId, req.playgroup?.id, req.user?.id, {
+                limit: historyLimit(req.query.limit),
+                offset: historyOffset(req.query.offset),
+                result: historyResult(req.query.result),
+                commander: historyCommander(req.query.commander),
+            });
             res.json(matches);
         } catch (error: any) {
             res.status(404).json({ message: error.message });

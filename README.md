@@ -82,6 +82,15 @@ Um playgroup é o grupo com quem a pessoa joga. Com `PLAYGROUPS_ENFORCED=true`:
 - `GET /match/user/:userId?limit=N` devolve só as N partidas mais recentes (por id, da mais nova
   para a mais velha), com N de 1 a 50; acima de 50 vale 50, e valor inválido ou menor que 1 é
   ignorado (lista inteira, como sem o parâmetro). A Nova partida usa `?limit=1` para a última mesa.
+- O mesmo histórico aceita página e filtros, todos opcionais e combináveis (a resposta continua
+  uma lista; sem parâmetros, a lista inteira):
+  - `?offset=N` pula as N primeiras (inteiro ≥ 0; inválido vale 0). Partidas pede `?limit=21&offset=…`
+    e mostra 20: a 21ª só diz que há mais.
+  - `?result=wins|losses|fun|open`, do ponto de vista de `:userId` (vitórias, derrotas, 4Fun, em
+    andamento); outro valor é ignorado.
+  - `?commander=<nome>` casa com o comandante do assento de `:userId`, sem acento, sem caixa e sem
+    espaços nas pontas (a mesma chave do `deckKey` do front). O filtro roda no Node, e `offset`/`limit`
+    valem depois dele.
 
 | Método | Rota | O que faz |
 | --- | --- | --- |

@@ -9,6 +9,25 @@ import { PlaygroupMember } from "../models/playgroup-member.js";
 import { commanderSnapshot, toMatchColors } from "./deck-service.js";
 import { isPlaygroupsEnforced } from "../config/playgroups.js";
 
+/** Recorte do histórico (`GET /match/user/:userId`): página e filtros, todos opcionais. */
+export interface HistoryPage {
+    limit?: number | undefined;
+    offset?: number | undefined;
+    result?: HistoryResult | undefined;
+    /** Já normalizado por `commanderKey`. */
+    commander?: string | undefined;
+}
+
+export type HistoryResult = "wins" | "losses" | "fun" | "open";
+
+/**
+ * Chave do comandante: sem espaços nas pontas, minúsculas e sem acento — a
+ * mesma do `deckKey` do front, para "Édgar Markov" e "edgar markov " casarem.
+ */
+export function commanderKey(commander: string): string {
+    return commander.trim().toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+}
+
 /**
  * Encerramento diferente do que já está gravado. Leva o resultado gravado para
  * a resposta 400: o celular mostra "Outro celular já encerrou esta partida".
@@ -95,9 +114,16 @@ export class MatchService {
         return described;
     }
 
-    /** Partidas da pessoa, da mais recente para trás; `limit` corta nas N primeiras. */
-    async getMatchesByUser(userId: number, playgroupId?: string, viewerId?: number, limit?: number) {
+    /**
+     * Histórico de `userId`, da partida mais nova para trás (por id). `page`
+     * recorta: `result` filtra do ponto de vista de `userId`, `commander`
+     * compara com o comandante do assento dele (mesma normalização do
+     * `deckKey` do front), e `offset`/`limit` vêm depois dos filtros. Sem
+     * `page`, a lista inteira, como sempre.
+     */
+    async getMatchesByUser(userId: number, playgroupId?: string, viewerId?: number, page: HistoryPage = {}) {
         if (playgroupId && !(await this.isVisibleUser(userId, playgroupId, viewerId))) return [];
+        const { limit, offset = 0, result, commander } = page;
 
         // Filtrar direto por playersConnection.user.id também filtraria a relação
         // carregada (cada partida viria só com o próprio usuário). Por isso a busca
@@ -107,14 +133,30 @@ export class MatchService {
             .where("mp.user_id = :userId", { userId });
         if (playgroupId) query.andWhere("match.playgroup_id = :playgroupId", { playgroupId });
         query.andWhere("(match.closed_at IS NULL OR match.winner_id IS NOT NULL)");
+        if (result === "wins") query.andWhere("match.winner_id = :userId");
+        if (result === "losses") query.andWhere("match.winner_id IS NOT NULL AND match.winner_id <> :userId");
+        if (result === "fun") query.andWhere('match."isFun" = true');
+        if (result === "open") query.andWhere("match.closed_at IS NULL");
         query.select("match.id", "id").orderBy("match.id", "DESC");
-        if (limit) query.limit(limit);
-        const rows = await query.getRawMany();
 
-        if (rows.length === 0) return [];
+        let ids: number[];
+        if (commander) {
+            // Sem acento no Postgres pediria a extensão unaccent (SQL à mão em
+            // produção); a etapa dos ids é leve, então o filtro fica aqui.
+            query.addSelect("mp.commander", "commander");
+            const rows = await query.getRawMany<{ id: number; commander: string }>();
+            const matching = rows.filter(row => commanderKey(row.commander ?? "") === commander).map(row => Number(row.id));
+            ids = matching.slice(offset, limit ? offset + limit : undefined);
+        } else {
+            if (offset) query.offset(offset);
+            if (limit) query.limit(limit);
+            ids = (await query.getRawMany<{ id: number }>()).map(row => Number(row.id));
+        }
+
+        if (ids.length === 0) return [];
 
         const matches = await this.matchRepository.find({
-            where: { id: In(rows.map(r => Number(r.id))) },
+            where: { id: In(ids) },
             relations: MATCH_RELATIONS,
             order: { id: "DESC" }
         });
